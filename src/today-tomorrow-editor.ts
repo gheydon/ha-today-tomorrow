@@ -8,7 +8,14 @@
  * says so rather than pretending the option is not there.
  */
 
-import { LitElement, css, html, nothing, type TemplateResult } from 'lit';
+import {
+  LitElement,
+  css,
+  html,
+  nothing,
+  type PropertyValues,
+  type TemplateResult,
+} from 'lit';
 import {
   APPEARANCE_FIELDS,
   CARD_FIELDS,
@@ -40,6 +47,8 @@ export class TodayTomorrowEditor extends LitElement {
   declare _config?: CardConfig;
   declare _providers: ProviderDescription[];
   declare _open: number;
+  /** Whether the provider list has been asked for yet. */
+  private _asked = false;
 
   constructor() {
     super();
@@ -53,9 +62,18 @@ export class TodayTomorrowEditor extends LitElement {
     this._config = { ...config, plugins: [...(config.plugins ?? [])] };
   }
 
-  override connectedCallback(): void {
-    super.connectedCallback();
-    void this._loadProviders();
+  /**
+   * Ask for the providers once there is a connection to ask over.
+   *
+   * Not in connectedCallback: the dashboard creates the editor and sets
+   * `hass` on it afterwards, so at connect time there is nothing to call and
+   * the list would stay empty for the life of the dialog.
+   */
+  override willUpdate(changed: PropertyValues): void {
+    if (!this._asked && changed.has('hass') && this.hass?.callWS) {
+      this._asked = true;
+      void this._loadProviders();
+    }
   }
 
   /** Ask the integration what providers exist and what each one takes. */
