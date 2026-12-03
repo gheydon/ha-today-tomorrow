@@ -30,6 +30,7 @@ CONF_WORKING = "working_label"
 CONF_OFF = "off_label"
 CONF_ON_ICON = "working_icon"
 CONF_OFF_ICON = "off_icon"
+CONF_SHOW_OFF = "show_off"
 
 DEFAULT_WORKING = "Workday"
 DEFAULT_OFF = "Not a workday"
@@ -46,6 +47,7 @@ ENTRY_SCHEMA = vol.Schema(
         vol.Optional(CONF_OFF): cv.string,
         vol.Optional(CONF_ON_ICON): cv.icon,
         vol.Optional(CONF_OFF_ICON): cv.icon,
+        vol.Optional(CONF_SHOW_OFF): cv.boolean,
     }
 )
 
@@ -62,6 +64,7 @@ WORKDAY_SCHEMA = vol.All(
             vol.Optional(CONF_OFF, default=DEFAULT_OFF): cv.string,
             vol.Optional(CONF_ON_ICON, default=DEFAULT_ON_ICON): cv.icon,
             vol.Optional(CONF_OFF_ICON, default=DEFAULT_OFF_ICON): cv.icon,
+            vol.Optional(CONF_SHOW_OFF, default=True): cv.boolean,
         }
     ),
     # Exclusive() allows neither as well as one, and neither is not a usable
@@ -91,9 +94,13 @@ def entries(config: Mapping[str, Any]) -> list[dict[str, Any]]:
             (CONF_OFF, DEFAULT_OFF),
             (CONF_ON_ICON, DEFAULT_ON_ICON),
             (CONF_OFF_ICON, DEFAULT_OFF_ICON),
+            (CONF_SHOW_OFF, True),
         ):
-            if not entry.get(key):
-                entry[key] = config.get(key) or default
+            # Absent, not falsy: show_off is a boolean, and False is an answer
+            # rather than a gap to fill from the plugin above.
+            if entry.get(key) is None:
+                value = config.get(key)
+                entry[key] = default if value is None else value
         resolved.append(entry)
     return resolved
 
@@ -110,10 +117,12 @@ class WorkdayProvider(Provider):
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return one yes-or-no item per calendar per day.
 
-        Every day gets an item from every calendar, including the days that
-        are not working days. A blank row would read as "nothing known" when
-        the answer is in fact no, and knowing it is a day off is the useful
-        half of the question.
+        Every day gets an item from every calendar by default, including the
+        days that are not working days: a blank row would read as "nothing
+        known" when the answer is in fact no, and knowing it is a day off is
+        the useful half of the question. ``show_off: false`` turns that off
+        per calendar, for the ones that are only worth mentioning when they
+        say yes.
         """
         found: dict[date, list[Item]] = {day: [] for day in window.dates}
 
@@ -122,6 +131,11 @@ class WorkdayProvider(Provider):
             working: set[date] = {day for event in events for day in event.days}
             for day in window.dates:
                 on = day in working
+                if not on and not entry[CONF_SHOW_OFF]:
+                    # Asked for only the days this calendar says yes to. Worth
+                    # having for a calendar read alongside others, where "no
+                    # school" on every non-term day is noise rather than news.
+                    continue
                 found[day].append(
                     Item(
                         label=entry[CONF_WORKING] if on else entry[CONF_OFF],

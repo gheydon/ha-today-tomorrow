@@ -294,6 +294,7 @@ Whether each day is a working day.
 | `off_label` | `Not a workday` | |
 | `working_icon` | `mdi:briefcase` | |
 | `off_icon` | `mdi:briefcase-off` | |
+| `show_off` | `true` | Say so on the days this calendar answers no |
 
 "Is it a workday" and "is it a school day" are the same question asked of different calendars, so
 one plugin reads as many as you like. Each entry is an entity id, or a mapping that overrides the
@@ -315,6 +316,21 @@ wording for that calendar alone:
 With `layout: inline` that is one line reading *Workday · No school*, rather than two sections of
 one row each. Anything an entry does not set falls back to the plugin's own setting, so two
 calendars that differ only in name need one line each.
+
+`show_off: false` drops a calendar's answer on the days it says no, which is usually what you want
+for the second one on a line — *Workday · No school* is noise, *Workday* on its own is the answer,
+and the school only needs mentioning on the days it is on:
+
+```yaml
+    entities:
+      - calendar.workday_calendar
+      - entity: calendar.school_days_calendar
+        working_label: School day
+        show_off: false
+```
+
+Every calendar answering no then leaves the section empty, so `hide_when_empty` makes the whole
+thing disappear on a quiet day.
 
 Point this at the workday **calendar**, not its binary sensor. The sensor is built with a fixed
 `days_offset` and can only ever report on the one day that offset picks, so answering for

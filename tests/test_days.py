@@ -582,3 +582,31 @@ def test_plugin_days_accepts_a_count_or_offsets() -> None:
         PLUGIN_DAYS_SCHEMA(0)
     with pytest.raises(vol.Invalid):
         PLUGIN_DAYS_SCHEMA("soon")
+
+
+def test_show_off_is_inherited_as_a_boolean_not_a_falsy_value() -> None:
+    """False is an answer, so it must not be refilled from the plugin above."""
+    resolved = workday.entries(
+        {
+            "entities": [
+                {"entity": "calendar.school", "show_off": False},
+                "calendar.work",
+            ],
+            "show_off": True,
+        }
+    )
+    assert resolved[0]["show_off"] is False
+    assert resolved[1]["show_off"] is True
+
+
+def test_show_off_can_be_turned_off_for_every_calendar_at_once() -> None:
+    """Set on the plugin, inherited by entries that do not say otherwise."""
+    resolved = workday.entries(
+        {"entities": ["calendar.work", "calendar.school"], "show_off": False}
+    )
+    assert [entry["show_off"] for entry in resolved] == [False, False]
+
+
+def test_show_off_defaults_to_showing_it() -> None:
+    """Knowing it is a day off is the useful half of the question."""
+    assert workday.entries({"entity": "calendar.work"})[0]["show_off"] is True
