@@ -1,0 +1,14 @@
+{
+  "domain": "today_tomorrow",
+  "name": "Today / Tomorrow",
+  "codeowners": ["@gheydon"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "after_dependencies": ["calendar", "waste_collection_schedule", "workday"],
+  "documentation": "https://github.com/gheydon/ha-today-tomorrow",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/gheydon/ha-today-tomorrow/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

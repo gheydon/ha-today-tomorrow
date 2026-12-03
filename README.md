@@ -1,0 +1,457 @@
+# Today / Tomorrow
+
+A Home Assistant card that answers one question: what is on today, and what is on tomorrow.
+
+It does not know anything about calendars, bins or working days itself. Providers do that, and
+the card draws what they return — grouped by provider, one row per day.
+
+```
+Calendar
+  Today     Book club        7:00 pm – 9:00 pm
+  Tomorrow  —
+
+Bins
+  Today     No collection
+  Tomorrow  General Waste
+
+Workday
+  Today     Workday
+  Tomorrow  Workday
+```
+
+## Installing
+
+One repository, installed as an integration. The card's JavaScript is served by the integration
+itself, so there is no second repository to add and no dashboard resource to register by hand.
+
+1. Add this repository to the Marketplace (or HACS on Home Assistant 2026.10 and older) as an
+   **integration**, and install it.
+2. Restart Home Assistant.
+3. **Settings → Devices & services → Add integration → Today / Tomorrow**. There is nothing to
+   fill in; the entry exists so the card has something to be served from.
+4. Add a **Today / Tomorrow** card to a dashboard.
+
+## Configuring a card
+
+Everything a card shows lives on the card, which is where someone editing a dashboard expects to
+find it. Nothing is stored in the integration.
+
+```yaml
+type: custom:today-tomorrow-card
+title: The next two days
+days: 2
+show_empty: true
+plugins:
+  - type: calendar
+    entity: calendar.family
+    limit: 4
+  - type: waste
+    title: Bins
+    entity: calendar.whittlesea_city_council
+  - type: workday
+    entity: calendar.workday_calendar
+  - type: template
+    title: Rain
+    template: "{{ state_attr('weather.home', 'forecast')[offset].precipitation }} mm"
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `plugins` | required | The providers to show, in the order they appear |
+| `title` | none | Card heading |
+| `days` | `2` | How many days from today, up to 7 |
+| `show_empty` | `true` | Keep a day's row when its provider found nothing |
+| `show_day_labels` | `true` | Show the left column of day names |
+| `show_title` | `true` | Show each section's heading |
+| `show_icons` | `true` | Show the icon on each item |
+| `layout` | `rows` | `rows` or `inline` |
+
+Every plugin takes `type`, and optionally:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `title` | the provider's own | Section heading |
+| `icon` | the provider's own | Section icon |
+| `hide_when_empty` | `false` | Drop the whole section when it found nothing |
+| `show_empty` | the card's | Keep a day's row when this provider found nothing |
+| `show_day_labels` | the card's | Show the left column of day names |
+| `show_title` | the card's | Show this section's heading |
+| `show_icons` | the card's | Show the icon on each item |
+| `layout` | the card's | `rows`, or `inline` to run it together and wrap |
+| `variant` | `plain` | `banner` draws it as one centred coloured strip |
+| `color` | the theme's | The banner's background; any CSS colour |
+| `item_template` | none | Rewrites each item's label |
+| `item_detail_template` | none | Rewrites each item's secondary text |
+| `item_icon_template` | none | Rewrites each item's icon |
+| `hide_icons_for` | none | Drops the icon on items whose label matches |
+| `section_template` | none | One template for the whole section, replacing the rows |
+| `days` | the card's | Which of the card's days this section shows |
+| `key` | positional | A stable id, useful only if you reorder plugins |
+
+`show_empty`, `show_day_labels` and `show_title` are the same options the card takes, and a
+plugin setting one wins for that section alone. There are three ways to deal with a day nothing happens on, and they
+are different answers rather than degrees of the same one:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    hide_when_empty: true       # nothing all window: no section at all
+  - type: calendar
+    entity: calendar.family
+    show_empty: false           # nothing that day: no row for that day
+  - type: workday
+    entity: calendar.workday_calendar
+    show_day_labels: false      # one row per day, but unlabelled
+    show_title: false           # no "Workday" heading above it
+```
+
+A section whose rows already say what they are does not need a heading — "Workday" above a row
+reading *Workday* is twice the words for one fact. Strip the heading, the day labels and the
+empty rows and a section becomes a single line, which is often all it was ever worth.
+
+### Laying a section out
+
+`layout: inline` runs a whole section together on one line and lets it wrap, instead of giving
+each day a row. For a section whose answer is a few words, a grid is more structure than the
+content deserves.
+
+`variant: banner` goes further and draws the section as one centred strip of white text on a
+colour — for the one thing on a card that should read before everything else:
+
+```yaml
+plugins:
+  - type: workday
+    entity: calendar.workday_calendar
+    variant: banner
+    color: var(--info-color)
+    off_label: Day off
+```
+
+A banner sets `layout: inline` and turns off the heading and day labels, because a strip with a
+heading above it and a column of days beside it is just a section again. Each of those can still
+be set back explicitly. Sections draw in the order you list them, so a banner goes at the top by
+being the first plugin.
+
+### Wording an item yourself
+
+Every plugin takes templates that rewrite what its provider returned, so no provider has to grow
+wording options of its own:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    item_template: "{{ item.label | replace(' Waste', '') }}"
+    item_icon_template: "{{ '' }}"
+```
+
+In scope: `item` (every field the card receives — `label`, `detail`, `icon`, `start`, `end`,
+`all_day`, `state`, `placeholder`, `data`), plus the same `day`, `date`, `offset` and `is_today`
+the `template` provider gets. Rendering happens once in Python, for the same reason: every viewer
+sees the same words at the same moment.
+
+An empty render clears the detail or the icon. A template that fails for *every* item is reported
+as the section's error; one that fails for some leaves those items alone and logs it.
+
+### Writing a whole section
+
+The item templates adjust what a provider found. `section_template` replaces the layout outright,
+so a section can be written the way a notification message is — one template, everything in scope:
+
+```yaml
+  - type: workday
+    entities: [calendar.workday_calendar, calendar.school_days_calendar]
+    section_template: >-
+      {% if today | selectattr('state', 'eq', 'on') | list %}
+      **Up today:** {{ today | selectattr('state', 'eq', 'on')
+                             | map(attribute='label') | join(', ') }}
+      {% else %}Nothing on today.{% endif %}
+```
+
+In scope:
+
+| | |
+| --- | --- |
+| `days` | Every day, each with `date`, `day`, `offset`, `is_today` and `items` |
+| `items` | Every item across every day, flattened |
+| `today` | The first day's items |
+| `tomorrow` | The second day's items, or empty |
+
+Each item is the same mapping the card receives — `label`, `detail`, `icon`, `start`, `end`,
+`all_day`, `state`, `placeholder`, `data`.
+
+The result is rendered as Markdown where Home Assistant's own element is available, and otherwise
+as text that keeps its line breaks. A section template that renders to nothing counts as empty, so
+it works with `hide_when_empty`. One that fails is the section's error.
+
+Options that arrange rows — `layout`, `show_day_labels`, `show_empty` — no longer apply, because
+there are no rows left to arrange.
+
+### Icons
+
+Three ways, in order of how much you need to say:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    show_icons: false                        # all of them
+
+  - type: waste
+    entity: calendar.my_council
+    hide_icons_for: [hard waste, general]    # the ones that match
+
+  - type: waste
+    entity: calendar.my_council
+    item_icon_template: >-                   # anything else
+      {{ item.icon if is_today else '' }}
+```
+
+`hide_icons_for` matches a substring of the label, ignoring case, like the waste provider's own
+icon overrides — "general" catches "General Waste" without anyone reproducing their council's
+exact wording. It matches the label **as it will read**, so a pattern follows what is on screen
+even when `item_template` has rewritten it.
+
+`item_icon_template` is handed the icon the provider chose, so returning it unchanged keeps it and
+returning nothing drops it. Reach for it when the condition is not about the label.
+
+The icon is stripped from the item before any renderer sees it, so a plugin someone else wrote
+obeys `show_icons` without having to know the option exists.
+
+Dropping the day labels only makes sense when the rows say which day they are by themselves, or
+when there is one day to show — otherwise two unlabelled rows are a guess. With the column gone
+the items take the full width rather than keeping its indent.
+
+A row that only stands in for having found nothing — `waste`'s "No collection" — counts as empty
+for `show_empty` too, so `show_empty: false` removes it. Placeholders are never content, whether
+the question is about one day's row or a whole section.
+
+### Showing fewer days than the card asked for
+
+The card's `days` says how far ahead to look. A plugin's `days` says how much of that this section
+cares about — a count, for the first so many, or the exact offsets:
+
+```yaml
+  - type: workday
+    entities: [calendar.workday_calendar, calendar.school_days_calendar]
+    variant: banner
+    days: 1                 # today only
+    hide_when_empty: true   # and nothing at all if today is quiet
+```
+
+`days: [1]` is tomorrow only, `days: [0, 2]` today and the day after next. A day keeps its own
+offset through the filter, so a section showing only tomorrow still labels it *Tomorrow*. Asking
+for an offset the card never fetched leaves it out rather than erroring: how far ahead to look is
+the card's business.
+
+`hide_when_empty` is applied **after** this, which is what makes the pair above work — a section
+showing only today is empty when today is empty, whatever tomorrow holds.
+
+`hide_when_empty` is the difference between "no bins tomorrow" and "no bins this week". The first
+is worth a row; the second is usually worth no section at all:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    hide_when_empty: true
+```
+
+A row that only stands in for having found nothing — `waste`'s "No collection" — does not count as
+something found, so it cannot keep a section alive on its own. A plugin that *failed* is never
+hidden: "nothing on" and "I could not tell you" are different answers, and a section that vanished
+because its entity was renamed would be the worst of both. If every section hides itself, the card
+says "Nothing on" rather than drawing an empty box.
+
+## The providers that ship
+
+### `calendar`
+
+Events from any calendar entity, through the `calendar.get_events` action — so recurrence,
+all-day events and every calendar platform work without special cases.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entity` | required | A `calendar.*` entity |
+| `limit` | none | At most this many events per day, then a `+N more` row |
+| `all_day` | `true` | Include all-day events |
+| `timed` | `true` | Include events with times |
+
+An event is shown on **every** day it touches, not only the day it starts, so a shift running
+past midnight appears on both. An event's end is exclusive: something finishing at midnight
+belongs to the day before it.
+
+`limit` adds a `+N more` row rather than dropping the rest in silence, so a limit of 3 on a busy
+day draws four rows. A day that reads "Book club" when four things are on is worse than a day
+that is one row taller than you asked for.
+
+### `workday`
+
+Whether each day is a working day.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entity` | one of these | The workday integration's `calendar.*` entity |
+| `entities` | one of these | Several calendars, for one line that answers about each |
+| `working_label` | `Workday` | |
+| `off_label` | `Not a workday` | |
+| `working_icon` | `mdi:briefcase` | |
+| `off_icon` | `mdi:briefcase-off` | |
+
+"Is it a workday" and "is it a school day" are the same question asked of different calendars, so
+one plugin reads as many as you like. Each entry is an entity id, or a mapping that overrides the
+wording for that calendar alone:
+
+```yaml
+  - type: workday
+    title: The day
+    layout: inline
+    entities:
+      - calendar.workday_calendar
+      - entity: calendar.school_days_calendar
+        working_label: School day
+        off_label: No school
+        working_icon: mdi:school
+        off_icon: mdi:school-outline
+```
+
+With `layout: inline` that is one line reading *Workday · No school*, rather than two sections of
+one row each. Anything an entry does not set falls back to the plugin's own setting, so two
+calendars that differ only in name need one line each.
+
+Point this at the workday **calendar**, not its binary sensor. The sensor is built with a fixed
+`days_offset` and can only ever report on the one day that offset picks, so answering for
+tomorrow would need a second config entry. The calendar has no such limit.
+
+Every day gets a row, including days off: a blank row would read as "not known" when the answer
+is in fact no.
+
+### `waste`
+
+Which bins go out.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entity` | required | A collection calendar, e.g. from `waste_collection_schedule` |
+| `icons` | `{}` | Map of substring → icon, checked before the built-in guesses |
+| `empty_label` | `No collection` | Set it to `""` to leave quiet days blank |
+
+To show the bins only when there are bins, use `hide_when_empty: true` — the "No collection"
+row does not count as a collection. `empty_label: ""` is the different, narrower thing: keep
+the section, but leave its quiet days blank.
+
+Icons are guessed from the event summary — general, recycling, green, glass, hard waste and the
+usual synonyms. If your council names a stream something else, map it:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    icons:
+      yellow lid: mdi:recycle
+```
+
+### `template`
+
+Anything Home Assistant can answer with a template. Rendered once per day, in Python, so every
+viewer sees the same answer at the same moment.
+
+| Option | Default | |
+| --- | --- | --- |
+| `template` | required | Renders the item's label |
+| `detail` | none | Renders secondary text |
+| `icon_template` | none | Renders the icon |
+| `hide_empty` | `true` | Drop the row when the label renders blank |
+
+In scope: `day` (a date), `date` (ISO string), `offset` (`0` is today) and `is_today`. Use
+`offset` rather than `is_today` if you might ask for more than two days.
+
+A template that fails on **every** day is reported as the section's error, because a typo should
+not look like an empty diary. One that fails on only some days keeps the days it managed and logs
+the rest: with several days in play, that is usually an entity missing on one of them.
+
+## Writing your own
+
+Two extension points, and they do not overlap. **Python providers fetch and normalise. JavaScript
+plugins draw.** A data source needs no UI code, and a different look needs no Python.
+
+### A provider, in Python
+
+Any integration can add provider types by shipping a `today_tomorrow.py` module. It is picked up
+whether it loads before this integration or long after, so installation order does not matter.
+
+```python
+# custom_components/my_integration/today_tomorrow.py
+import voluptuous as vol
+from homeassistant.core import HomeAssistant
+
+from custom_components.today_tomorrow.models import Item, Window
+from custom_components.today_tomorrow.provider import Found, Provider, RegisterProvider
+
+
+class TideProvider(Provider):
+    type = "tides"
+    default_title = "Tides"
+    default_icon = "mdi:waves"
+    config_schema = vol.Schema({vol.Required("station"): str})
+
+    async def async_resolve(self, config, window: Window) -> Found:
+        return {day: [Item(label="High 1.8 m", all_day=True)] for day in window.dates}
+
+    def tracked_entities(self, config) -> set[str]:
+        """Entities whose changes should push a new payload to the card."""
+        return {"sensor.tide_height"}
+
+
+async def async_register_today_tomorrow_providers(
+    hass: HomeAssistant, register: RegisterProvider
+) -> None:
+    register(TideProvider(hass))
+```
+
+A provider is never told which day is "today" — it is handed a window and answers for each day in
+it. One that special-cased the first day would break as soon as someone asked for three.
+
+A provider that raises takes out its own section, with the error shown in place of its rows. The
+rest of the card still draws.
+
+Raise `ProviderError` for anything the person editing the card can fix — a renamed entity, a
+credential that has expired — and its message is shown as-is. Anything else is treated as a bug:
+the section reports the exception class with it, and the traceback goes to the log.
+
+### A renderer, in JavaScript
+
+```js
+window.todayTomorrowPlugins.register({
+  type: 'tides',
+  render: (item, context) => html`
+    <div class="item">${item.label} ${item.start ? context.formatTime(item.start) : ''}</div>
+  `,
+});
+```
+
+Registering a `type` that already has a renderer replaces it, which is how you change the way a
+built-in draws without forking the card. Registering after the card has drawn triggers a redraw,
+so load order does not matter here either.
+
+`context` carries `formatTime` and `formatDate`. Use them rather than formatting yourself: the
+backend deliberately sends raw ISO timestamps, because whether a time reads as `19:00` or
+`7:00 pm` is the browser's business, not Python's.
+
+## How it fits together
+
+The card holds no logic about what anything means. It opens one subscription with its own
+configuration; the integration resolves that into sections and pushes a new payload when
+something changes.
+
+A card is refreshed when an entity one of its providers named changes, and at local midnight —
+because at midnight every row means a different date whether or not any state moved. Changes are
+debounced, so a dozen calendars rolling over together cost one round of provider calls.
+
+## Developing
+
+```bash
+npm install
+npm run build          # bundles the card into custom_components/today_tomorrow/www/
+python -m pytest       # backend tests
+ruff check . && ruff format --check .
+```
+
+The built bundle is committed. A release has to carry it, and installing from a checkout should
+not require Node.

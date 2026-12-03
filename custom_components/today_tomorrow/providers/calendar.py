@@ -1,0 +1,222 @@
+"""Reading a calendar entity, and the shape the subtypes build on.
+
+Calendars are the useful primitive here rather than one source among several:
+the workday integration publishes one, and so does the waste collection
+schedule. Both of those are this provider with different labels, so the
+fetching and the day arithmetic live here and are shared.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components.calendar import DOMAIN as CALENDAR_DOMAIN
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
+
+from ..models import Item, Window
+from ..provider import Found, Provider, ProviderError
+
+_LOGGER = logging.getLogger(__name__)
+
+CONF_ENTITY = "entity"
+CONF_LIMIT = "limit"
+CONF_ALL_DAY = "all_day"
+CONF_TIMED = "timed"
+
+SERVICE_GET_EVENTS = "get_events"
+
+CALENDAR_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_ENTITY): cv.entity_domain(CALENDAR_DOMAIN),
+        vol.Optional(CONF_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional(CONF_ALL_DAY, default=True): cv.boolean,
+        vol.Optional(CONF_TIMED, default=True): cv.boolean,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    """One calendar event, with its span already understood."""
+
+    summary: str
+    start: datetime | None
+    end: datetime | None
+    all_day: bool
+    location: str | None
+    description: str | None
+    days: tuple[date, ...]
+
+
+async def async_fetch_events(hass: HomeAssistant, entity_id: str, window: Window) -> list[Event]:
+    """Return the events a calendar has in the window, oldest first.
+
+    Asks through the ``calendar.get_events`` action rather than touching the
+    entity: the action is the supported way in, it works for every calendar
+    platform, and it is what resolves recurrence. The response is keyed by
+    entity id because the action accepts several at once.
+    """
+    if hass.states.get(entity_id) is None:
+        # Worth checking up front: the action's own complaint about matching no
+        # entities does not name the entity, and a renamed calendar is the most
+        # common way a working card stops working.
+        raise ProviderError(
+            f"{entity_id} does not exist. It may have been renamed, "
+            "or its integration may have failed to load."
+        )
+
+    response = await hass.services.async_call(
+        CALENDAR_DOMAIN,
+        SERVICE_GET_EVENTS,
+        {
+            ATTR_ENTITY_ID: entity_id,
+            "start_date_time": window.start.isoformat(),
+            "end_date_time": window.end.isoformat(),
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    raw = (response or {}).get(entity_id, {}).get("events", [])
+    events = [parsed for event in raw if (parsed := _parse(event, window)) is not None]
+    events.sort(
+        key=lambda event: (event.days[0], event.all_day is False, event.start or window.start)
+    )
+    return events
+
+
+def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
+    """Return one event from the action's response, or None if unusable."""
+    summary = (event.get("summary") or "").strip()
+    start_raw = event.get("start")
+    end_raw = event.get("end")
+    if not start_raw or not end_raw:
+        return None
+
+    # An all-day event is given as plain dates, and its end is the day after
+    # the last one it covers. A timed event is given with an offset.
+    start_date = dt_util.parse_date(start_raw)
+    end_date = dt_util.parse_date(end_raw)
+    if start_date is not None and end_date is not None:
+        days = _span(start_date, end_date - timedelta(days=1), window)
+        if not days:
+            return None
+        return Event(
+            summary=summary or "Busy",
+            start=window.midnight(start_date),
+            end=window.midnight(end_date),
+            all_day=True,
+            location=(event.get("location") or None),
+            description=(event.get("description") or None),
+            days=days,
+        )
+
+    start = dt_util.parse_datetime(start_raw)
+    end = dt_util.parse_datetime(end_raw)
+    if start is None or end is None:
+        _LOGGER.debug("Skipping a calendar event with unreadable times: %s", event)
+        return None
+
+    start = dt_util.as_local(start)
+    end = dt_util.as_local(end)
+    # The end is exclusive, so an event finishing exactly at midnight belongs
+    # to the day before it and must not claim the next one.
+    last = end - timedelta(microseconds=1)
+    days = _span(window.day_of(start), window.day_of(max(start, last)), window)
+    if not days:
+        return None
+    return Event(
+        summary=summary or "Busy",
+        start=start,
+        end=end,
+        all_day=False,
+        location=(event.get("location") or None),
+        description=(event.get("description") or None),
+        days=days,
+    )
+
+
+def _span(first: date, last: date, window: Window) -> tuple[date, ...]:
+    """Return the window's days that an event covering first..last falls on.
+
+    An event is shown on every day it touches, not only the day it starts.
+    Something running from tonight into tomorrow afternoon is relevant to both
+    days, and a request for only tomorrow should still see it.
+    """
+    return tuple(day for day in window.dates if first <= day <= last)
+
+
+def capped(items: list[Item], limit: int) -> list[Item]:
+    """Return at most ``limit`` events, plus a row for anything left out.
+
+    The counter is not itself an event, so a limit of three can produce four
+    rows. That is deliberate: a day reading "Book club" when four things are on
+    is a lie, and a card that quietly drops the school concert is worse than
+    one that is a row taller than was asked for.
+    """
+    if len(items) <= limit:
+        return items
+    hidden = len(items) - limit
+    return [
+        *items[:limit],
+        Item(
+            label=f"+{hidden} more",
+            icon="mdi:dots-horizontal",
+            all_day=True,
+            data={"hidden": hidden},
+        ),
+    ]
+
+
+class CalendarProvider(Provider):
+    """Show the events a calendar entity has on each day."""
+
+    type = "calendar"
+    default_title = "Calendar"
+    default_icon = "mdi:calendar"
+    config_schema = CALENDAR_SCHEMA
+
+    async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
+        """Return each day's events."""
+        events = await async_fetch_events(self.hass, config[CONF_ENTITY], window)
+        found: dict[date, list[Item]] = {}
+        for event in events:
+            if event.all_day and not config.get(CONF_ALL_DAY, True):
+                continue
+            if not event.all_day and not config.get(CONF_TIMED, True):
+                continue
+            for day in event.days:
+                found.setdefault(day, []).append(self._item(event))
+
+        if (limit := config.get(CONF_LIMIT)) is not None:
+            return {day: capped(items, limit) for day, items in found.items()}
+        return found
+
+    def _item(self, event: Event) -> Item:
+        """Return the item for one event.
+
+        The times are passed through as they are rather than formatted. How a
+        time reads is the browser's business: it knows the person's locale and
+        whether they want a 24 hour clock, and Python here does not.
+        """
+        return Item(
+            label=event.summary,
+            detail=event.location,
+            icon=self.default_icon,
+            start=event.start,
+            end=event.end,
+            all_day=event.all_day,
+            data={"description": event.description} if event.description else {},
+        )
+
+    def tracked_entities(self, config: Mapping[str, Any]) -> set[str]:
+        """Refresh when the calendar's own state moves between events."""
+        return {config[CONF_ENTITY]}

@@ -1,0 +1,143 @@
+/**
+ * The contract between the backend, the card and anyone else's renderer.
+ *
+ * These mirror `models.py` field for field. The websocket is the only place
+ * they meet, so a change on one side without the other is a silent breakage
+ * rather than a compile error — keep them together.
+ */
+
+import type { TemplateResult } from 'lit';
+
+export interface Item {
+  label: string;
+  detail: string | null;
+  icon: string | null;
+  /** ISO 8601, or null for something with no time of its own. */
+  start: string | null;
+  end: string | null;
+  all_day: boolean;
+  /** A yes/no answer, for the providers that have one. */
+  state: string | null;
+  /** True on a row standing in for having found nothing, like "No collection". */
+  placeholder: boolean;
+  /** Whatever the provider wanted to pass its own renderer. */
+  data: Record<string, unknown>;
+}
+
+export interface Day {
+  /** Where this day sits in the card's window; 0 is today. */
+  offset: number;
+  /** ISO date, in Home Assistant's timezone, not the browser's. */
+  date: string;
+  items: Item[];
+}
+
+export interface Section {
+  key: string;
+  type: string;
+  title: string;
+  icon: string | null;
+  days: Day[];
+  /** Set when this one provider failed; the rest of the card is still good. */
+  error: string | null;
+  /** Per-plugin overrides of the card's own presentation; null defers to it. */
+  show_empty: boolean | null;
+  show_day_labels: boolean | null;
+  show_title: boolean | null;
+  show_icons: boolean | null;
+  /** Set when a `section_template` rendered: draw this instead of the days. */
+  text: string | null;
+  layout: 'rows' | 'inline' | null;
+  variant: 'plain' | 'banner' | null;
+  color: string | null;
+}
+
+export interface Payload {
+  dates: string[];
+  sections: Section[];
+}
+
+export interface PluginConfig {
+  type: string;
+  key?: string;
+  title?: string;
+  icon?: string;
+  /** Drop this section entirely when it found nothing. */
+  hide_when_empty?: boolean;
+  /** Overrides the card's `show_empty` for this section alone. */
+  show_empty?: boolean;
+  /** Overrides the card's `show_day_labels` for this section alone. */
+  show_day_labels?: boolean;
+  /** Overrides the card's `show_title` for this section alone. */
+  show_title?: boolean;
+  /** Overrides the card's `show_icons` for this section alone. */
+  show_icons?: boolean;
+  /** `rows` gives each day its own row; `inline` runs them together and wraps. */
+  layout?: 'rows' | 'inline';
+  /** `banner` draws the section as one centred coloured strip. */
+  variant?: 'plain' | 'banner';
+  /** The banner's background; any CSS colour, so a theme variable works. */
+  color?: string;
+  /** Drops the icon on items whose label contains any of these. */
+  hide_icons_for?: string[];
+  /** One template for the whole section, replacing the rows. */
+  section_template?: string;
+  /** Templates applied to whatever this provider returned. */
+  item_template?: string;
+  item_detail_template?: string;
+  item_icon_template?: string;
+  /** Whatever the provider's own schema accepts. */
+  [option: string]: unknown;
+}
+
+export interface CardConfig {
+  type: string;
+  title?: string;
+  days?: number;
+  /** Show a row for a day a provider found nothing on. */
+  show_empty?: boolean;
+  /** Show the left column of day names. */
+  show_day_labels?: boolean;
+  /** Show each section's own heading. */
+  show_title?: boolean;
+  /** Show the icon on each item. */
+  show_icons?: boolean;
+  /** Default layout for every section. */
+  layout?: 'rows' | 'inline';
+  plugins: PluginConfig[];
+}
+
+/**
+ * What a renderer is given.
+ *
+ * `formatTime` and `formatDate` are handed over rather than left to the
+ * renderer so every plugin on a card agrees about clocks and locales, which
+ * the backend deliberately does not decide.
+ */
+export interface RenderContext {
+  section: Section;
+  day: Day;
+  /** 0 is today. */
+  offset: number;
+  formatTime: (iso: string) => string;
+  formatDate: (iso: string) => string;
+}
+
+export interface ItemRenderer {
+  /** The provider `type` this draws for. */
+  type: string;
+  render: (item: Item, context: RenderContext) => TemplateResult;
+}
+
+export interface PluginRegistry {
+  register: (renderer: ItemRenderer) => void;
+  get: (type: string) => ItemRenderer | undefined;
+  all: () => ItemRenderer[];
+}
+
+declare global {
+  interface Window {
+    todayTomorrowPlugins?: PluginRegistry;
+    customCards?: Array<Record<string, unknown>>;
+  }
+}
