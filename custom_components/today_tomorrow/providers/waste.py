@@ -81,6 +81,17 @@ class WasteProvider(Provider):
 
     config_schema = WASTE_SCHEMA
 
+    # `icons` is a free-form map of substring to icon, which no selector says
+    # well, so it is left to YAML rather than described badly.
+    options = (
+        {
+            "name": CONF_ENTITY,
+            "required": True,
+            "selector": {"entity": {"domain": CALENDAR_DOMAIN}},
+        },
+        {"name": CONF_EMPTY_LABEL, "selector": {"text": {}}},
+    )
+
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return the collections on each day.
 

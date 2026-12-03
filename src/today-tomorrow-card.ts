@@ -8,6 +8,7 @@
 
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { onRegister, registry } from './registry';
+import './today-tomorrow-editor';
 import { registerBuiltIns, renderItem } from './renderers';
 import type { CardConfig, Day, Payload, RenderContext, Section } from './types';
 
@@ -41,6 +42,25 @@ class TodayTomorrowCard extends LitElement {
   private _unsubscribe?: () => Promise<void>;
   private _subscribedTo?: string;
   private _unwatchRegistry?: () => void;
+
+  /** The dashboard asks for this when someone opens the card's editor. */
+  static getConfigElement(): HTMLElement {
+    return document.createElement('today-tomorrow-card-editor');
+  }
+
+  /**
+   * What the card looks like the moment it is picked out of the card list.
+   *
+   * A calendar if the instance has one, because an empty card in the picker
+   * preview looks broken and tells nobody what this is for.
+   */
+  static getStubConfig(hass: { states?: Record<string, unknown> }): CardConfig {
+    const calendar = Object.keys(hass?.states ?? {}).find((id) => id.startsWith('calendar.'));
+    return {
+      type: `custom:${CARD_TYPE}`,
+      plugins: calendar ? [{ type: 'calendar', entity: calendar }] : [],
+    };
+  }
 
   setConfig(config: CardConfig): void {
     if (!config || !Array.isArray(config.plugins)) {
@@ -478,7 +498,9 @@ if (!window.customCards.some((card) => card.type === CARD_TYPE)) {
     type: CARD_TYPE,
     name: 'Today / Tomorrow',
     description: 'What is on today and tomorrow, from calendars, bins, workdays and templates.',
-    preview: false,
+    // There is a stub configuration now, so the picker can draw a real card
+    // rather than an empty box.
+    preview: true,
     documentationURL: 'https://github.com/gheydon/ha-today-tomorrow',
   });
 }

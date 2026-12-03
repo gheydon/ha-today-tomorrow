@@ -57,6 +57,22 @@ export interface Payload {
   sections: Section[];
 }
 
+/** One field in a Home Assistant form, as `ha-form` wants it. */
+export interface FormField {
+  name: string;
+  required?: boolean;
+  selector: Record<string, unknown>;
+}
+
+/** What `today_tomorrow/providers` says about one provider. */
+export interface ProviderDescription {
+  type: string;
+  title: string;
+  icon: string | null;
+  /** The provider's own options, for the editor to build a form from. */
+  options: FormField[];
+}
+
 export interface PluginConfig {
   type: string;
   key?: string;

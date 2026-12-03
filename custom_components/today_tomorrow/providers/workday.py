@@ -114,6 +114,22 @@ class WorkdayProvider(Provider):
 
     config_schema = WORKDAY_SCHEMA
 
+    # The form offers the single-calendar spelling. `entities`, a list of
+    # mappings, is left to YAML: a form that could build it would be a worse
+    # way to write it than the YAML is.
+    options = (
+        {
+            "name": CONF_ENTITY,
+            "required": True,
+            "selector": {"entity": {"domain": CALENDAR_DOMAIN}},
+        },
+        {"name": CONF_WORKING, "selector": {"text": {}}},
+        {"name": CONF_OFF, "selector": {"text": {}}},
+        {"name": CONF_ON_ICON, "selector": {"icon": {}}},
+        {"name": CONF_OFF_ICON, "selector": {"icon": {}}},
+        {"name": CONF_SHOW_OFF, "selector": {"boolean": {}}},
+    )
+
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return one yes-or-no item per calendar per day.
 

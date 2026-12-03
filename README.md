@@ -33,6 +33,16 @@ itself, so there is no second repository to add and no dashboard resource to reg
 
 ## Configuring a card
 
+There is a visual editor — add the card to a dashboard and it opens by itself. It lists the
+providers the instance actually has and builds each section's form from what that provider says it
+accepts, so a provider another integration ships gets a real editor without this card knowing
+anything about it.
+
+A few options are deliberately left to YAML, because no form field says them better than the YAML
+does: `waste`'s `icons` map, `workday`'s `entities` list, and `hide_icons_for`. The editor keeps
+them untouched and lists them under the section that holds them, so switching to the visual editor
+never silently drops something you wrote.
+
 Everything a card shows lives on the card, which is where someone editing a dashboard expects to
 find it. Nothing is stored in the integration.
 
@@ -423,6 +433,19 @@ async def async_register_today_tomorrow_providers(
 
 A provider is never told which day is "today" — it is handed a window and answers for each day in
 it. One that special-cased the first day would break as soon as someone asked for three.
+
+Add `options` and your provider gets a form in the visual editor:
+
+```python
+    options = (
+        {"name": "station", "required": True, "selector": {"text": {}}},
+        {"name": "high_only", "selector": {"boolean": {}}},
+    )
+```
+
+Each entry is a Home Assistant form field, and the editor renders `entity`, `boolean`, `text`,
+`number`, `icon`, `template` and `select` selectors. Describing is not validating: `config_schema`
+still decides what is accepted, and an option left out of `options` can still be set in YAML.
 
 A provider that raises takes out its own section, with the error shown in place of its rows. The
 rest of the card still draws.

@@ -52,6 +52,13 @@ class TemplateProvider(Provider):
 
     config_schema = TEMPLATE_SCHEMA
 
+    options = (
+        {"name": CONF_TEMPLATE, "required": True, "selector": {"template": {}}},
+        {"name": CONF_DETAIL, "selector": {"template": {}}},
+        {"name": CONF_ICON_TEMPLATE, "selector": {"template": {}}},
+        {"name": CONF_HIDE_EMPTY, "selector": {"boolean": {}}},
+    )
+
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return one item per day, from the rendered templates."""
         hide_empty = config.get(CONF_HIDE_EMPTY, True)

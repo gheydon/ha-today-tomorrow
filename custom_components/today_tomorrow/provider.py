@@ -50,6 +50,20 @@ class Provider(ABC):
 
     default_icon: ClassVar[str | None] = None
 
+    options: ClassVar[tuple[dict[str, Any], ...]] = ()
+    """Describes this provider's own options, for the card's visual editor.
+
+    Each entry is a Home Assistant form field: ``name``, an optional
+    ``required``, and a ``selector`` in the usual selector syntax. The editor
+    builds a form from these, so a provider another integration ships gets a
+    real editor without the card knowing anything about it.
+
+    Describing is not validating — ``config_schema`` still decides what is
+    accepted. An option left out here is simply not offered in the form and
+    can still be set in YAML, which is how options that no selector expresses
+    well (a list of mappings, a free-form map) are handled.
+    """
+
     config_schema: ClassVar[vol.Schema | None] = None
     """Validates this provider's own options, if it has any.
 
@@ -120,6 +134,7 @@ class ProviderRegistry:
                     "type": provider.type,
                     "title": provider.default_title,
                     "icon": provider.default_icon,
+                    "options": [dict(option) for option in provider.options],
                 }
                 for provider in self._providers.values()
             ),

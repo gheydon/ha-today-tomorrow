@@ -184,6 +184,17 @@ class CalendarProvider(Provider):
     default_icon = "mdi:calendar"
     config_schema = CALENDAR_SCHEMA
 
+    options = (
+        {
+            "name": CONF_ENTITY,
+            "required": True,
+            "selector": {"entity": {"domain": CALENDAR_DOMAIN}},
+        },
+        {"name": CONF_LIMIT, "selector": {"number": {"min": 1, "max": 20, "mode": "box"}}},
+        {"name": CONF_ALL_DAY, "selector": {"boolean": {}}},
+        {"name": CONF_TIMED, "selector": {"boolean": {}}},
+    )
+
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return each day's events."""
         events = await async_fetch_events(self.hass, config[CONF_ENTITY], window)
