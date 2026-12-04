@@ -195,7 +195,7 @@ class TodayTomorrowCard extends LitElement {
     };
   }
 
-  private _renderSection(section: Section): TemplateResult {
+  private _renderSection(section: Section): TemplateResult | typeof nothing {
     const plugins = registry();
     const renderer = plugins.get(section.type);
     // A plugin's own setting wins over the card's, and the card's over the
@@ -223,6 +223,18 @@ class TodayTomorrowCard extends LitElement {
     const days = section.days.filter(
       (day) => showEmpty || day.items.some((item) => !item.placeholder),
     );
+
+    // Nothing survived, so there is nothing to draw. A section with no rows
+    // is not a shorter section: a banner would still paint its coloured strip
+    // and a plain one would leave a heading above a gap, and an empty bar in
+    // the card's own colours reads as a fault rather than as "nothing on".
+    // `hide_when_empty` asks the server the same question, but it cannot know
+    // this one — `show_empty` is applied here, after the section was sent.
+    const blank =
+      section.text !== null ? section.text.trim() === '' : days.length === 0;
+    if (!section.error && blank) {
+      return nothing;
+    }
 
     const items = (day: Day, offset: number) => {
       const context = this._context(section, offset);
