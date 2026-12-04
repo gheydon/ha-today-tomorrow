@@ -196,6 +196,45 @@ it works with `hide_when_empty`. One that fails is the section's error.
 Options that arrange rows — `layout`, `show_day_labels`, `show_empty` — no longer apply, because
 there are no rows left to arrange.
 
+Note that Home Assistant's template sandbox blocks mutating methods, so `list.append` raises
+rather than building a list. Build strings in the loop, or concatenate with `+`.
+
+#### Worked example: a bin-night message
+
+The wording a phone alert uses, rebuilt from the card's own data. `data.lid` comes from the
+`waste` provider, so the template only has to do the sentence:
+
+```yaml
+  - type: waste
+    entity: calendar.my_council
+    show_title: false
+    show_day_labels: false
+    hide_when_empty: true
+    empty_label: ""
+    section_template: >-
+      {%- macro bins(items) -%}
+        {%- for i in items -%}
+          {{- i.label | lower }}{{ ' (' ~ i.data.lid ~ ' lid) bin' if i.data.lid }}
+          {%- if not loop.last %}{{ ' and ' if loop.revindex0 == 1 else ', ' }}{% endif -%}
+        {%- endfor -%}
+      {%- endmacro -%}
+      {%- set out = today | selectattr('state', 'eq', 'on') | list -%}
+      {%- set next = tomorrow | selectattr('state', 'eq', 'on') | list -%}
+      {%- set due = out if out else next -%}
+      {%- if due -%}
+      Bin night – {{ due | map(attribute='label') | map('capitalize') | join(', ') }}
+      Put out the {{ bins(due) }}. Collection is {{ 'today' if out else 'tomorrow' }}.
+      {%- endif -%}
+```
+
+> Bin night – General waste, Recycling, Glass
+> Put out the general waste (red lid) bin, recycling (yellow lid) bin and glass (purple lid)
+> bin. Collection is tomorrow.
+
+Today wins over tomorrow, being the sooner of the two. `empty_label: ""` keeps the placeholder
+row out of `today`, and the template renders to nothing when no bins go out, so
+`hide_when_empty` drops the section entirely.
+
 ### Icons
 
 Three ways, in order of how much you need to say:
@@ -400,6 +439,7 @@ Which bins go out.
 | --- | --- | --- |
 | `entity` | required | A collection calendar, e.g. from `waste_collection_schedule` |
 | `icons` | `{}` | Map of substring → icon, checked before the built-in guesses |
+| `lids` | `{}` | Map of substring → lid colour, checked before the built-in guesses |
 | `empty_label` | `No collection` | Set it to `""` to leave quiet days blank |
 
 To show the bins only when there are bins, use `hide_when_empty: true` — the "No collection"
@@ -414,6 +454,17 @@ usual synonyms. If your council names a stream something else, map it:
     entity: calendar.my_council
     icons:
       yellow lid: mdi:recycle
+```
+
+Each item also carries `data.lid` — the bin's lid colour, guessed from the same summary. The
+colours are standardised (AS 4123.7), so red, yellow, green and purple are known rather than
+configured, and a stream that is not a wheelie bin at all — hard waste — has no lid. Override
+the same way as the icons, with `""` to say a stream has no lid:
+
+```yaml
+    lids:
+      yellow lid: yellow
+      bundled branches: ""
 ```
 
 ### `template`

@@ -22,6 +22,7 @@ from ..provider import Found, Provider
 from .calendar import CONF_ENTITY, async_fetch_events
 
 CONF_ICONS = "icons"
+CONF_LIDS = "lids"
 CONF_EMPTY_LABEL = "empty_label"
 
 DEFAULT_EMPTY_LABEL = "No collection"
@@ -47,10 +48,32 @@ DEFAULT_ICONS: tuple[tuple[str, str], ...] = (
 
 FALLBACK_ICON = "mdi:trash-can-outline"
 
+# Lid colours are standardised here (AS 4123.7), so they are worth knowing
+# rather than configuring: red for general waste, yellow for recycling, lime
+# green for food and garden, purple for glass. Matched the same way as the
+# icons — lowercased summary, first hit wins, longer phrases first — because
+# councils name the streams differently while the lids stay the same.
+DEFAULT_LIDS: tuple[tuple[str, str], ...] = (
+    ("hard waste", ""),
+    ("hard rubbish", ""),
+    ("green waste", "green"),
+    ("food and garden", "green"),
+    ("garden", "green"),
+    ("organic", "green"),
+    ("fogo", "green"),
+    ("glass", "purple"),
+    ("recycl", "yellow"),
+    ("general", "red"),
+    ("landfill", "red"),
+    ("rubbish", "red"),
+    ("waste", "red"),
+)
+
 WASTE_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_ENTITY): cv.entity_domain(CALENDAR_DOMAIN),
         vol.Optional(CONF_ICONS, default=dict): vol.Schema({cv.string: cv.icon}),
+        vol.Optional(CONF_LIDS, default=dict): vol.Schema({cv.string: cv.string}),
         vol.Optional(CONF_EMPTY_LABEL, default=DEFAULT_EMPTY_LABEL): cv.string,
     }
 )
@@ -72,6 +95,24 @@ def icon_for(summary: str, overrides: Mapping[str, str]) -> str:
     return FALLBACK_ICON
 
 
+def lid_for(summary: str, overrides: Mapping[str, str]) -> str | None:
+    """Return the lid colour for a collection stream, or None if unknown.
+
+    Separate from the icon because they answer different questions: the icon
+    says what goes in the bin, the lid says which bin to wheel out. A stream
+    with no lid worth naming — hard waste is a pile on the nature strip —
+    maps to an empty string here and comes back as None.
+    """
+    lowered = summary.casefold()
+    for needle, lid in overrides.items():
+        if needle.casefold() in lowered:
+            return lid or None
+    for needle, lid in DEFAULT_LIDS:
+        if needle in lowered:
+            return lid or None
+    return None
+
+
 class WasteProvider(Provider):
     """Show the bins due on each day."""
 
@@ -81,8 +122,8 @@ class WasteProvider(Provider):
 
     config_schema = WASTE_SCHEMA
 
-    # `icons` is a free-form map of substring to icon, which no selector says
-    # well, so it is left to YAML rather than described badly.
+    # `icons` and `lids` are free-form maps of substring to value, which no
+    # selector says well, so they are left to YAML rather than described badly.
     options = (
         {
             "name": CONF_ENTITY,
@@ -103,6 +144,7 @@ class WasteProvider(Provider):
         """
         events = await async_fetch_events(self.hass, config[CONF_ENTITY], window)
         overrides: Mapping[str, str] = config.get(CONF_ICONS) or {}
+        lids: Mapping[str, str] = config.get(CONF_LIDS) or {}
         empty_label = config.get(CONF_EMPTY_LABEL, DEFAULT_EMPTY_LABEL)
 
         found: dict[date, list[Item]] = {day: [] for day in window.dates}
@@ -114,7 +156,10 @@ class WasteProvider(Provider):
                         icon=icon_for(event.summary, overrides),
                         all_day=True,
                         state="on",
-                        data={"stream": event.summary},
+                        data={
+                            "stream": event.summary,
+                            "lid": lid_for(event.summary, lids),
+                        },
                     )
                 )
 
