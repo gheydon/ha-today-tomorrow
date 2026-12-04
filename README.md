@@ -509,6 +509,63 @@ a template can reach for anything the forecast carried without an option being a
 Conditions are translated rather than echoed — `partlycloudy` becomes "Partly cloudy". One this
 does not know keeps its own name, which is more use than "Unknown".
 
+### `group`
+
+Several plugins on one line.
+
+| Option | Default | |
+| --- | --- | --- |
+| `plugins` | required | A list of plugins, written exactly as they would be on the card |
+
+The card puts each plugin in its own section, which is right when the sections are about
+different things and wrong when they are about the same thing. Whether today is a school day and
+what the sky is doing are both "what sort of day is it", and two banners say that worse than one
+line does.
+
+A group resolves each of its children for the same window and merges what they found onto the
+same days, in the order written. To the card it is one section like any other, so the banner,
+`days`, `layout` and `section_template` all still apply:
+
+```yaml
+  - type: group
+    title: The day
+    variant: banner
+    color: var(--info-color)
+    days: [0]
+    plugins:
+      - type: workday
+        entities:
+          - calendar.workday
+          - entity: calendar.school_days
+            working_label: School day
+            show_off: false
+        off_label: Day off
+      - type: weather
+        entity: weather.forecast_home
+        show_temperature: false
+        show_precipitation: false
+        item_template: >-
+          {{ item.label }} {{ item.data.templow | round }}–{{ item.data.temperature | round }}{{ item.data.temperature_unit }}
+```
+
+> **Workday · Partly cloudy 17–26°C**
+
+Each child is worded on its own — `item_template`, `item_detail_template`, `item_icon_template`
+and `hide_icons_for` all apply per child — which is how the weather is shortened without
+touching the school day. Turn the forecast's own detail off when the template already says the
+temperature, or it is printed twice.
+
+For one sentence rather than a row each, put a `section_template` on the group; it sees every
+child's items together:
+
+```yaml
+    section_template: "{{ today | map(attribute='label') | join(' · ') }}"
+```
+
+A child that cannot resolve is named rather than swallowed — *"plugin 2 (weather):
+weather.nope does not exist"* — because "it does not exist" on a line holding three plugins does
+not say which one meant it. A group cannot contain another group.
+
 ### `template`
 
 Anything Home Assistant can answer with a template. Rendered once per day, in Python, so every
