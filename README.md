@@ -283,6 +283,7 @@ all-day events and every calendar platform work without special cases.
 | `limit` | none | At most this many events per day, then a `+N more` row |
 | `all_day` | `true` | Include all-day events |
 | `timed` | `true` | Include events with times |
+| `show_span` | `true` | Add "Day 2 of 4" to events that run for more than a day |
 
 An event is shown on **every** day it touches, not only the day it starts, so a shift running
 past midnight appears on both. An event's end is exclusive: something finishing at midnight
@@ -291,6 +292,48 @@ belongs to the day before it.
 `limit` adds a `+N more` row rather than dropping the rest in silence, so a limit of 3 on a busy
 day draws four rows. A day that reads "Book club" when four things are on is worse than a day
 that is one row taller than you asked for.
+
+#### Events that run for more than a day
+
+A four-day camping trip is one event on four days, and drawn plainly it reads as the same thing
+happening again each morning. `show_span` adds which day of how many it is:
+
+```
+Calendar
+  Today     Conference        Melbourne · Day 3 of 4
+            School concert
+            Camping           Day 1 of 4
+  Tomorrow  Conference        Melbourne · Day 4 of 4
+            Camping           Day 2 of 4
+            Pupil free day
+```
+
+The count is of the **whole** event, not the part on the card: a trip that started last week is
+on its fifth day today, not its first. A one-day event is never labelled "Day 1 of 1", and a
+location is kept alongside rather than replaced.
+
+Every event carries its span in `data`, whether or not `show_span` is on, so you can word it
+yourself:
+
+| | |
+| --- | --- |
+| `day_number` | Which day of the event this row is, counting from its real first day |
+| `day_count` | How many days the event runs in total |
+| `first_day`, `last_day` | The event's own first and last dates, as `YYYY-MM-DD` |
+| `multi_day` | Whether `day_count` is more than one |
+| `all_day` | Whether it is an all-day event |
+
+```yaml
+  - type: calendar
+    entity: calendar.family
+    show_span: false
+    item_template: >-
+      {{ item.label }}
+      {%- if item.data.multi_day %} (until
+      {{ as_timestamp(item.data.last_day) | timestamp_custom('%a %-d %b') }}){% endif %}
+```
+
+> Camping (until Mon 7 Dec)
 
 ### `workday`
 

@@ -30,6 +30,7 @@ CONF_ENTITY = "entity"
 CONF_LIMIT = "limit"
 CONF_ALL_DAY = "all_day"
 CONF_TIMED = "timed"
+CONF_SHOW_SPAN = "show_span"
 
 SERVICE_GET_EVENTS = "get_events"
 
@@ -39,6 +40,7 @@ CALENDAR_SCHEMA = vol.Schema(
         vol.Optional(CONF_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=1)),
         vol.Optional(CONF_ALL_DAY, default=True): cv.boolean,
         vol.Optional(CONF_TIMED, default=True): cv.boolean,
+        vol.Optional(CONF_SHOW_SPAN, default=True): cv.boolean,
     }
 )
 
@@ -53,7 +55,14 @@ class Event:
     all_day: bool
     location: str | None
     description: str | None
+    # The days of the window it falls on. Clipped to the window, so it answers
+    # "where does this go" and not "how long is it".
     days: tuple[date, ...]
+    # Its real first and last day, which the window may not contain. A trip
+    # that started last week is on its fifth day today, and counting the days
+    # that happen to be on the card would call it the first.
+    first: date
+    last: date
 
 
 async def async_fetch_events(hass: HomeAssistant, entity_id: str, window: Window) -> list[Event]:
@@ -106,7 +115,8 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
     start_date = dt_util.parse_date(start_raw)
     end_date = dt_util.parse_date(end_raw)
     if start_date is not None and end_date is not None:
-        days = _span(start_date, end_date - timedelta(days=1), window)
+        last_date = end_date - timedelta(days=1)
+        days = _span(start_date, last_date, window)
         if not days:
             return None
         return Event(
@@ -117,6 +127,8 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
             location=(event.get("location") or None),
             description=(event.get("description") or None),
             days=days,
+            first=start_date,
+            last=last_date,
         )
 
     start = dt_util.parse_datetime(start_raw)
@@ -130,7 +142,9 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
     # The end is exclusive, so an event finishing exactly at midnight belongs
     # to the day before it and must not claim the next one.
     last = end - timedelta(microseconds=1)
-    days = _span(window.day_of(start), window.day_of(max(start, last)), window)
+    first_day = window.day_of(start)
+    last_day = window.day_of(max(start, last))
+    days = _span(first_day, last_day, window)
     if not days:
         return None
     return Event(
@@ -141,6 +155,8 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
         location=(event.get("location") or None),
         description=(event.get("description") or None),
         days=days,
+        first=first_day,
+        last=last_day,
     )
 
 
@@ -193,6 +209,7 @@ class CalendarProvider(Provider):
         {"name": CONF_LIMIT, "selector": {"number": {"min": 1, "max": 20, "mode": "box"}}},
         {"name": CONF_ALL_DAY, "selector": {"boolean": {}}},
         {"name": CONF_TIMED, "selector": {"boolean": {}}},
+        {"name": CONF_SHOW_SPAN, "selector": {"boolean": {}}},
     )
 
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
@@ -205,27 +222,51 @@ class CalendarProvider(Provider):
             if not event.all_day and not config.get(CONF_TIMED, True):
                 continue
             for day in event.days:
-                found.setdefault(day, []).append(self._item(event))
+                found.setdefault(day, []).append(self._item(event, day, config))
 
         if (limit := config.get(CONF_LIMIT)) is not None:
             return {day: capped(items, limit) for day, items in found.items()}
         return found
 
-    def _item(self, event: Event) -> Item:
-        """Return the item for one event.
+    def _item(self, event: Event, day: date, config: Mapping[str, Any]) -> Item:
+        """Return the item for one event, on one of the days it covers.
 
         The times are passed through as they are rather than formatted. How a
         time reads is the browser's business: it knows the person's locale and
         whether they want a 24 hour clock, and Python here does not.
         """
+        total = (event.last - event.first).days + 1
+        number = (day - event.first).days + 1
+
+        data: dict[str, Any] = {
+            "all_day": event.all_day,
+            # Always present, so a template can say "day 2 of 4" its own way
+            # without having to work out the arithmetic from two timestamps.
+            "day_number": number,
+            "day_count": total,
+            "first_day": event.first.isoformat(),
+            "last_day": event.last.isoformat(),
+            "multi_day": total > 1,
+        }
+        if event.description:
+            data["description"] = event.description
+
+        # Appended rather than replacing the location: a multi-day event is
+        # the one most likely to have somewhere attached to it, and losing the
+        # place to say which day it is would be a poor trade.
+        detail = event.location
+        if total > 1 and config.get(CONF_SHOW_SPAN, True):
+            span = f"Day {number} of {total}"
+            detail = f"{detail} · {span}" if detail else span
+
         return Item(
             label=event.summary,
-            detail=event.location,
+            detail=detail,
             icon=self.default_icon,
             start=event.start,
             end=event.end,
             all_day=event.all_day,
-            data={"description": event.description} if event.description else {},
+            data=data,
         )
 
     def tracked_entities(self, config: Mapping[str, Any]) -> set[str]:
