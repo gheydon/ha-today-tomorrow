@@ -26,7 +26,3 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Only applies to the default store, which needs a separate
-          # submission and an icon in home-assistant/brands. Installing this
-          # as a custom repository does not check it.
-          ignore: brands
