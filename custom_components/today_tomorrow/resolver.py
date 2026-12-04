@@ -266,15 +266,25 @@ def _failed(
     )
 
 
-def tracked_entities(registry: ProviderRegistry, plugins: Iterable[Mapping[str, Any]]) -> set[str]:
+def tracked_entities(
+    hass: HomeAssistant, registry: ProviderRegistry, plugins: Iterable[Mapping[str, Any]]
+) -> set[str]:
     """Return every entity a subscribed card should be woken by.
 
-    A provider that cannot say, or whose configuration does not validate, is
-    simply left out: the daily rollover re-resolves everything regardless, so
-    the cost of missing one is a stale row rather than a wrong one for ever.
+    Two sources, because a section has two halves: what the provider reads,
+    and what the card's own templates read on top of it. A provider that
+    cannot say, or whose configuration does not validate, is simply left out:
+    the daily rollover re-resolves everything regardless, so the cost of
+    missing one is a stale row rather than a wrong one for ever.
     """
     entities: set[str] = set()
     for config in plugins:
+        # The templates are the card's, not the provider's, so they are read
+        # from the configuration as written rather than from validated
+        # options: a plugin whose provider is missing or whose own options are
+        # wrong still has templates worth watching.
+        entities.update(restyle.template_entities(hass, config))
+
         provider = registry.get(str(config.get(CONF_TYPE) or ""))
         if provider is None:
             continue

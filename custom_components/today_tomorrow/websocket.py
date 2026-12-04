@@ -118,7 +118,7 @@ async def ws_subscribe(
 
     removes = [async_track_time_change(hass, _rolled_over, hour=0, minute=0, second=0)]
 
-    if entities := tracked_entities(registry, plugins):
+    if entities := tracked_entities(hass, registry, plugins):
         removes.append(async_track_state_change_event(hass, sorted(entities), _state_changed))
     else:
         _LOGGER.debug("Nothing to watch for this card; it will refresh on the day rolling over")

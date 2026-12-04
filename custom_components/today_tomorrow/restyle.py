@@ -53,6 +53,40 @@ def matches(label: str, needles: Sequence[str]) -> bool:
     return any(needle.casefold() in lowered for needle in needles)
 
 
+def template_entities(hass: HomeAssistant, config: Mapping[str, Any]) -> set[str]:
+    """Return the entities this section's own templates read.
+
+    The provider says what entities it depends on, but a template written on
+    top of it can reach for anything at all — and the usual thing to reach for
+    is the sensor a notification was already worded from. Without this, such a
+    section renders correctly once and then sits there: the provider's own
+    entities are the only ones that wake the card, and a template reading
+    something else would only catch up at the daily rollover.
+
+    Worked out by rendering and asking what was touched, the same way the
+    template provider does. A template whose reads depend on the day could
+    touch something else tomorrow, so this is a good guess rather than a
+    guarantee.
+    """
+    entities: set[str] = set()
+    for key in (*(key for key, _ in FIELDS), CONF_SECTION_TEMPLATE):
+        raw = config.get(key)
+        if not raw:
+            continue
+        try:
+            info = Template(raw, hass).async_render_to_info()
+        except TemplateError:
+            # Unrenderable without the scope it expects, which says nothing
+            # about whether the entities it names are worth watching; but
+            # there is no way to learn them from here, so leave it be.
+            continue
+        if info.all_states or info.all_states_lifecycle:
+            # Reads the whole machine, so there is nothing useful to track.
+            return set()
+        entities.update(info.entities)
+    return entities
+
+
 def apply(
     hass: HomeAssistant,
     config: Mapping[str, Any],
