@@ -18,9 +18,11 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any
 
+import jinja2
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers.template import Template
+from jinja2 import nodes
 
 from .const import (
     CONF_HIDE_ICONS_FOR,
@@ -53,6 +55,68 @@ def matches(label: str, needles: Sequence[str]) -> bool:
     return any(needle.casefold() in lowered for needle in needles)
 
 
+# The template functions that name an entity, and where in the call it is.
+STATE_FUNCTIONS = frozenset(
+    {"states", "state_attr", "is_state", "is_state_attr", "has_value", "state_translated"}
+)
+
+
+def _entities_in(raw: str) -> set[str] | None:
+    """Return the entities a template names, or None if it cannot be known.
+
+    Read from the parsed template rather than by rendering it. Rendering needs
+    the scope the template expects — an item template asking for ``item.label``
+    has no item here — and Home Assistant logs a template error before raising,
+    so asking that way filled the log with failures that were never real.
+
+    None means "do not try": either the template builds an entity id at render
+    time, or it reaches for ``states`` as a whole and reads the entire machine.
+    Watching everything would be worse than waiting for the daily rollover.
+    """
+    try:
+        tree = jinja2.Environment(autoescape=False).parse(raw)  # noqa: S701 - parsed, not run
+    except jinja2.TemplateSyntaxError:
+        # Not a template this can learn anything from. Whether it renders at
+        # all is the section's problem, and it is reported there.
+        return set()
+
+    found: set[str] = set()
+    # Which Name nodes are accounted for: a bare `states` that is neither
+    # called nor walked into is the whole-machine read.
+    consumed: set[int] = set()
+
+    for call in tree.find_all(nodes.Call):
+        name = getattr(call.node, "name", None)
+        if name not in STATE_FUNCTIONS:
+            continue
+        consumed.add(id(call.node))
+        if not call.args:
+            continue
+        first = call.args[0]
+        if isinstance(first, nodes.Const) and isinstance(first.value, str):
+            found.add(first.value)
+        else:
+            return None
+
+    # `states.sensor.bins` is the other spelling, and names one entity too.
+    for getattr_node in tree.find_all(nodes.Getattr):
+        inner = getattr_node.node
+        if isinstance(inner, nodes.Getattr) and isinstance(inner.node, nodes.Name):
+            if inner.node.name == "states":
+                consumed.add(id(inner.node))
+                found.add(f"{inner.attr}.{getattr_node.attr}")
+        elif isinstance(inner, nodes.Name) and inner.name == "states":
+            # `states.sensor` on its own is a domain, not an entity, but it is
+            # walked into rather than read whole, so it is not the sweep.
+            consumed.add(id(inner))
+
+    for name_node in tree.find_all(nodes.Name):
+        if name_node.name == "states" and id(name_node) not in consumed:
+            return None
+
+    return found
+
+
 def template_entities(hass: HomeAssistant, config: Mapping[str, Any]) -> set[str]:
     """Return the entities this section's own templates read.
 
@@ -63,27 +127,19 @@ def template_entities(hass: HomeAssistant, config: Mapping[str, Any]) -> set[str
     entities are the only ones that wake the card, and a template reading
     something else would only catch up at the daily rollover.
 
-    Worked out by rendering and asking what was touched, the same way the
-    template provider does. A template whose reads depend on the day could
-    touch something else tomorrow, so this is a good guess rather than a
-    guarantee.
+    A good guess rather than a guarantee, which is the right trade: the cost
+    of missing one is a stale row until midnight, and the daily rollover
+    re-resolves everything regardless.
     """
     entities: set[str] = set()
     for key in (*(key for key, _ in FIELDS), CONF_SECTION_TEMPLATE):
         raw = config.get(key)
         if not raw:
             continue
-        try:
-            info = Template(raw, hass).async_render_to_info()
-        except TemplateError:
-            # Unrenderable without the scope it expects, which says nothing
-            # about whether the entities it names are worth watching; but
-            # there is no way to learn them from here, so leave it be.
-            continue
-        if info.all_states or info.all_states_lifecycle:
-            # Reads the whole machine, so there is nothing useful to track.
+        found = _entities_in(str(raw))
+        if found is None:
             return set()
-        entities.update(info.entities)
+        entities.update(found)
     return entities
 
 
