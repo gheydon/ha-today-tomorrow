@@ -1,0 +1,32 @@
+name: Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Both validators check against Home Assistant as it is now, not as it was
+  # when this last changed, so a weekly run catches a rule that moved under us.
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Only applies to the default store, which needs a separate
+          # submission and an icon in home-assistant/brands. Installing this
+          # as a custom repository does not check it.
+          ignore: brands
