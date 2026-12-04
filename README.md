@@ -467,6 +467,48 @@ the same way as the icons, with `""` to say a stream has no lid:
       bundled branches: ""
 ```
 
+### `weather`
+
+What the sky is going to do.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entity` | required | A weather entity |
+| `forecast` | `daily` | `daily`, `twice_daily` or `hourly` |
+| `show_temperature` | `true` | Put the temperature in the detail line |
+| `show_precipitation` | `true` | Put the rain chance or amount in the detail line |
+
+`daily` gives one row per column and is what you want on a two day card. The other two are
+grouped onto the day they fall on, in local time, so a day holds several rows — and a
+`twice_daily` night half is labelled "overnight", because "Sunny" above "Clear" otherwise reads
+as a contradiction.
+
+```yaml
+  - type: weather
+    entity: weather.forecast_home
+```
+
+> ☀️ **Sunny** — 14–31°C, 0% chance of rain
+> 🌧️ **Rain** — 12–19°C, 90% chance of 8 mm
+
+Temperatures read low first, since the low is the one people plan around, and a forecast with
+only one figure is not dressed up as a range. Units follow the instance, not the provider.
+
+The whole forecast entry is passed through in `data`, under the names Home Assistant gave it, so
+a template can reach for anything the forecast carried without an option being added for it:
+
+```yaml
+  - type: weather
+    entity: weather.forecast_home
+    days: [0]
+    item_template: >-
+      {{ item.label }}, up to {{ item.data.temperature | round }}{{ item.data.temperature_unit }}
+      {%- if item.data.wind_speed > 40 %}, windy{% endif %}
+```
+
+Conditions are translated rather than echoed — `partlycloudy` becomes "Partly cloudy". One this
+does not know keeps its own name, which is more use than "Unknown".
+
 ### `template`
 
 Anything Home Assistant can answer with a template. Rendered once per day, in Python, so every

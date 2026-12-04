@@ -6,6 +6,7 @@ from ..provider import Provider
 from .calendar import CalendarProvider
 from .template import TemplateProvider
 from .waste import WasteProvider
+from .weather import WeatherProvider
 from .workday import WorkdayProvider
 
 BUILT_IN: tuple[type[Provider], ...] = (
@@ -13,6 +14,7 @@ BUILT_IN: tuple[type[Provider], ...] = (
     TemplateProvider,
     WorkdayProvider,
     WasteProvider,
+    WeatherProvider,
 )
 
 __all__ = [
@@ -20,5 +22,6 @@ __all__ = [
     "CalendarProvider",
     "TemplateProvider",
     "WasteProvider",
+    "WeatherProvider",
     "WorkdayProvider",
 ]
