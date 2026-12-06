@@ -19,7 +19,14 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 
 from .const import DEFAULT_DAYS, DOMAIN
 from .models import Section, Window
-from .resolver import DAYS_SCHEMA, PLUGINS_SCHEMA, async_resolve, tracked_entities, window_for
+from .resolver import (
+    DAYS_SCHEMA,
+    OFFSET_SCHEMA,
+    PLUGINS_SCHEMA,
+    async_resolve,
+    tracked_entities,
+    window_for,
+)
 from .runtime import runtime_for
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +65,7 @@ def ws_providers(
         vol.Required("type"): f"{DOMAIN}/resolve",
         vol.Required("plugins"): PLUGINS_SCHEMA,
         vol.Optional("days", default=DEFAULT_DAYS): DAYS_SCHEMA,
+        vol.Optional("offset", default=0): OFFSET_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -65,9 +73,9 @@ async def ws_resolve(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Resolve a card's configuration once."""
-    window = window_for(hass, msg["days"])
+    window = window_for(hass, msg["days"], msg["offset"])
     sections = await async_resolve(hass, runtime_for(hass).registry, msg["plugins"], window)
-    connection.send_result(msg["id"], _payload(window, sections))
+    connection.send_result(msg["id"], _payload(window, sections, msg["offset"]))
 
 
 @websocket_api.websocket_command(
@@ -75,6 +83,7 @@ async def ws_resolve(
         vol.Required("type"): f"{DOMAIN}/subscribe",
         vol.Required("plugins"): PLUGINS_SCHEMA,
         vol.Optional("days", default=DEFAULT_DAYS): DAYS_SCHEMA,
+        vol.Optional("offset", default=0): OFFSET_SCHEMA,
     }
 )
 @websocket_api.async_response
@@ -90,13 +99,22 @@ async def ws_subscribe(
     registry = runtime_for(hass).registry
     plugins = msg["plugins"]
     days = msg["days"]
+    offset = msg["offset"]
     msg_id = msg["id"]
 
     async def _async_push() -> None:
-        """Resolve again and send the result."""
-        window = window_for(hass, days)
+        """Resolve again and send the result.
+
+        The window is rebuilt rather than remembered, so the offset is still
+        read against whatever today is now: a card stepped to tomorrow and
+        left alone rolls over to the next day at midnight like every other
+        card, instead of staying on a date that has since gone past.
+        """
+        window = window_for(hass, days, offset)
         sections = await async_resolve(hass, registry, plugins, window)
-        connection.send_message(websocket_api.event_message(msg_id, _payload(window, sections)))
+        connection.send_message(
+            websocket_api.event_message(msg_id, _payload(window, sections, offset))
+        )
 
     debouncer = Debouncer(
         hass,
@@ -139,9 +157,15 @@ async def ws_subscribe(
 
 
 @callback
-def _payload(window: Window, sections: list[Section]) -> dict[str, Any]:
+def _payload(window: Window, sections: list[Section], anchor: int) -> dict[str, Any]:
     """Return the body of a resolve result or push event."""
     return {
         "dates": [day.isoformat() for day in window.dates],
+        # Where the window starts, in days from today. The card needs it to
+        # name the days: a day's offset says where it sits in the window, so
+        # on a card showing yesterday the first one is offset zero and is not
+        # today. Sent rather than assumed, because the card and the instance
+        # can disagree about what day it is.
+        "anchor": anchor,
         "sections": [section.as_dict() for section in sections],
     }

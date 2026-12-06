@@ -496,8 +496,8 @@ def test_workday_needs_a_calendar() -> None:
 async def test_section_template_replaces_the_rows(hass) -> None:
     """Written like a notification: everything found, in scope at once."""
     days = [
-        Day(day=DAYS[0], items=[Item(label="Workday"), Item(label="School term")]),
-        Day(day=DAYS[1], items=[Item(label="Day off")]),
+        Day(day=DAYS[0], offset=0, items=[Item(label="Workday"), Item(label="School term")]),
+        Day(day=DAYS[1], offset=1, items=[Item(label="Day off")]),
     ]
     text = restyle.render_section(
         hass,
@@ -515,8 +515,8 @@ async def test_section_template_replaces_the_rows(hass) -> None:
 async def test_section_template_gets_today_and_tomorrow_directly(hass) -> None:
     """The two most-wanted lists, without digging them out of days."""
     days = [
-        Day(day=DAYS[0], items=[Item(label="Bins")]),
-        Day(day=DAYS[1], items=[Item(label="Recycling")]),
+        Day(day=DAYS[0], offset=0, items=[Item(label="Bins")]),
+        Day(day=DAYS[1], offset=1, items=[Item(label="Recycling")]),
     ]
     text = restyle.render_section(
         hass,

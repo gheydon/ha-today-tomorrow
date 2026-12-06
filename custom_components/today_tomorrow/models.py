@@ -34,6 +34,13 @@ class Item:
     # section that ``hide_when_empty`` would otherwise drop, and a renderer can
     # use it to mute the row.
     placeholder: bool = False
+    # Which renderer draws this, where it is not the section's own. The card
+    # picks a renderer by the section's type, which is right until a section
+    # holds items from several providers: inside a group the bins would be
+    # drawn by whatever draws a group, which is nothing in particular. The
+    # group sets this to each child's type so its items still draw as
+    # themselves.
+    renderer: str | None = None
     data: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -47,6 +54,7 @@ class Item:
             "all_day": self.all_day,
             "state": self.state,
             "placeholder": self.placeholder,
+            "renderer": self.renderer,
             "data": self.data,
         }
 
@@ -133,6 +141,16 @@ class Window:
 
     dates: tuple[date, ...]
     tz: tzinfo
+    # How far the first day is from today, in days. Zero for the ordinary
+    # card; -1 for one looking at yesterday. Carried on the window because
+    # "is this today" is a question about the window rather than about the
+    # day, and without it the first day of the window is the only answer
+    # anything downstream could give.
+    anchor: int = 0
+
+    def distance(self, day: date) -> int:
+        """Return how far a day is from today, in days."""
+        return (day - self.dates[0]).days + self.anchor
 
     @property
     def start(self) -> datetime:

@@ -23,6 +23,19 @@ PROVIDER_PLATFORM: Final = DOMAIN
 MAX_DAYS: Final = 7
 DEFAULT_DAYS: Final = 2
 
+# How far from today a card's window may be anchored, in either direction. A
+# year is far more than anyone will step to by hand and still small enough
+# that a stuck button cannot walk the card into the next century.
+MAX_ANCHOR: Final = 365
+
+# Where the card's window starts, in days from today: 0 is today, -1 starts
+# yesterday. On the card rather than on a section, because every section has
+# to be answering about the same days — a card whose sections disagreed about
+# what the first column meant would be unreadable. It is the starting point
+# rather than a fixed date, so a card left on a wall still begins at today
+# tomorrow morning, and a `date` section moves it from here.
+CONF_OFFSET: Final = "offset"
+
 # Config keys shared by every provider, handled by the resolver rather than
 # the providers themselves so they behave the same everywhere.
 CONF_TYPE: Final = "type"

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -98,8 +99,16 @@ class GroupProvider(Provider):
             # weather can be worded short while the school day is left alone.
             items = restyle.apply(self.hass, child, items, window)
 
+            # The card looks a renderer up by the section's type, and this
+            # section is a group — so without saying otherwise, a bin merged
+            # onto this line would lose the renderer that draws it as a bin.
+            # Each child says which renderer its items want; one that already
+            # named a renderer keeps it, since it knew something this does not.
             for day, day_items in items.items():
-                found.setdefault(day, []).extend(day_items)
+                found.setdefault(day, []).extend(
+                    item if item.renderer else replace(item, renderer=child_type)
+                    for item in day_items
+                )
 
         return found
 

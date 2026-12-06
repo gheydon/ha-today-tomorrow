@@ -166,8 +166,14 @@ def apply(
         variables = {
             "day": day,
             "date": day.isoformat(),
+            # Where the day sits in the window, which is what a template
+            # indexing a forecast wants.
             "offset": (day - window.dates[0]).days,
-            "is_today": day == window.dates[0],
+            # How far it is from today, which is a different question as soon
+            # as the card has been moved off today — and the one `is_today`
+            # was always claiming to answer.
+            "distance": window.distance(day),
+            "is_today": window.distance(day) == 0,
         }
         out: list[Item] = []
         for item in items:
@@ -207,6 +213,7 @@ def render_section(
     hass: HomeAssistant,
     config: Mapping[str, Any],
     days: Sequence[Day],
+    anchor: int = 0,
 ) -> str | None:
     """Render a whole section from one template, or None if none is configured.
 
@@ -224,11 +231,17 @@ def render_section(
         {
             "date": day.day.isoformat(),
             "day": day.day,
-            "offset": offset,
-            "is_today": offset == 0,
+            # The day's own offset, not where it landed in this list. A
+            # section showing only tomorrow is handed one day, and numbering
+            # it from the list would call it today.
+            "offset": day.offset,
+            # How far from today it really is, which is what the card has been
+            # moved away from.
+            "distance": day.offset + anchor,
+            "is_today": day.offset + anchor == 0,
             "items": [item.as_dict() for item in day.items],
         }
-        for offset, day in enumerate(days)
+        for day in days
     ]
     scope: dict[str, Any] = {
         "days": rows,

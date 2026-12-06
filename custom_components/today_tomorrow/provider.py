@@ -64,6 +64,20 @@ class Provider(ABC):
     well (a list of mappings, a free-form map) are handled.
     """
 
+    defaults: ClassVar[Mapping[str, Any]] = {}
+    """Presentation this provider prefers, where the card configuration is silent.
+
+    Some providers are a shape rather than a list. A date control has no use
+    for a day name beside it or a heading above it, and would look broken with
+    the card's usual furniture around it, so it says so here instead of every
+    card having to turn those off by hand.
+
+    Only the keys the resolver owns — ``show_day_labels``, ``layout`` and the
+    rest — and only ever a default: a section that sets the key explicitly
+    wins, and a card that sets it does not, because the provider knows its own
+    shape better than a card-wide setting does.
+    """
+
     config_schema: ClassVar[vol.Schema | None] = None
     """Validates this provider's own options, if it has any.
 

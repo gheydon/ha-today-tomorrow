@@ -14,6 +14,7 @@ import pytest
 import voluptuous as vol
 
 from custom_components.today_tomorrow.providers import BUILT_IN
+from custom_components.today_tomorrow.resolver import _LOOK_KEYS
 
 # Selectors the card's editor knows how to render. A provider reaching for
 # something outside this gets a form field that silently does nothing.
@@ -88,3 +89,15 @@ def test_describe_carries_the_options_to_the_card() -> None:
     assert set(described) == {provider_class.type for provider_class in BUILT_IN}
     assert described["calendar"]["options"][0]["name"] == "entity"
     assert described["calendar"]["options"][0]["selector"] == {"entity": {"domain": "calendar"}}
+
+
+def test_a_providers_defaults_are_keys_the_resolver_owns() -> None:
+    """A preference for a key nothing reads is a preference nothing applies.
+
+    ``defaults`` is only consulted for the presentation the resolver strips
+    out and puts on the section. Spelling one of those wrong, or reaching for
+    an option that belongs to the provider's own schema, would be silent.
+    """
+    for provider_class in BUILT_IN:
+        unknown = set(provider_class.defaults) - set(_LOOK_KEYS)
+        assert not unknown, f"{provider_class.type} prefers keys nobody reads: {sorted(unknown)}"

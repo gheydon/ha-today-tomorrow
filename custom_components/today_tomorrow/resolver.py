@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import timedelta
-from typing import Any
+from typing import Any, Final
 
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
@@ -40,11 +40,12 @@ from .const import (
     CONF_VARIANT,
     DEFAULT_DAYS,
     LAYOUTS,
+    MAX_ANCHOR,
     MAX_DAYS,
     VARIANTS,
 )
 from .models import Day, Section, Window
-from .provider import ProviderError, ProviderRegistry, validate
+from .provider import Provider, ProviderError, ProviderRegistry, validate
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,17 +95,30 @@ PLUGINS_SCHEMA = vol.Schema([PLUGIN_SCHEMA])
 
 DAYS_SCHEMA = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS))
 
+# Where the window starts, in days from today. Negative is the past, which is
+# the whole point: a card asking for yesterday is asking for offset -1.
+OFFSET_SCHEMA = vol.All(vol.Coerce(int), vol.Range(min=-MAX_ANCHOR, max=MAX_ANCHOR))
 
-def window_for(hass: HomeAssistant, days: int = DEFAULT_DAYS) -> Window:
-    """Return the window starting today, in Home Assistant's own timezone.
+
+def window_for(hass: HomeAssistant, days: int = DEFAULT_DAYS, offset: int = 0) -> Window:
+    """Return the window a card is asking about, in Home Assistant's own timezone.
 
     Built from the local date rather than from a UTC moment: "today" is a
     calendar day where the instance is, and the card is only ever asking about
     days.
+
+    ``offset`` moves where the window starts, in days from today, so a card can
+    be looking at yesterday or at next Tuesday. It is deliberately relative and
+    not a date: a card stepped forward and then left alone still means "the day
+    after today" tomorrow morning, rather than slowly falling into the past.
     """
     tz = dt_util.get_default_time_zone()
-    today = dt_util.now(tz).date()
-    return Window(dates=tuple(today + timedelta(days=offset) for offset in range(days)), tz=tz)
+    start = dt_util.now(tz).date() + timedelta(days=offset)
+    return Window(
+        dates=tuple(start + timedelta(days=index) for index in range(days)),
+        tz=tz,
+        anchor=offset,
+    )
 
 
 async def async_resolve(
@@ -143,17 +157,7 @@ async def _async_section(
     provider_type = str(config.get(CONF_TYPE) or "")
     key = str(config.get(CONF_KEY) or f"{provider_type or 'plugin'}-{index}")
     provider = registry.get(provider_type)
-    # Passed through rather than acted on: what an empty cell or a day label
-    # should look like is the card's business, not this module's.
-    look: dict[str, Any] = {
-        "show_empty": config.get(CONF_SHOW_EMPTY),
-        "show_day_labels": config.get(CONF_SHOW_DAY_LABELS),
-        "show_title": config.get(CONF_SHOW_TITLE),
-        "show_icons": config.get(CONF_SHOW_ICONS),
-        "layout": config.get(CONF_LAYOUT),
-        "variant": config.get(CONF_VARIANT),
-        "color": config.get(CONF_COLOR),
-    }
+    look = _look(config, provider)
 
     if provider is None:
         known = ", ".join(described["type"] for described in registry.describe())
@@ -218,7 +222,7 @@ async def _async_section(
     )
 
     try:
-        text = restyle.render_section(hass, config, days)
+        text = restyle.render_section(hass, config, days, window.anchor)
     except ProviderError as err:
         return _failed(
             key, provider_type, title, icon, window, str(err), look, config.get(CONF_DAYS)
@@ -239,6 +243,43 @@ async def _async_section(
     return Section(
         key=key, type=provider_type, title=title, icon=icon, days=days, text=text, **look
     )
+
+
+# The presentation keys a section carries, which the resolver strips from the
+# configuration and passes through untouched: what an empty cell or a day
+# label should look like is the card's business, not this module's.
+_LOOK_KEYS: Final = (
+    CONF_SHOW_EMPTY,
+    CONF_SHOW_DAY_LABELS,
+    CONF_SHOW_TITLE,
+    CONF_SHOW_ICONS,
+    CONF_LAYOUT,
+    CONF_VARIANT,
+    CONF_COLOR,
+)
+
+
+def _look(config: Mapping[str, Any], provider: Provider | None) -> dict[str, Any]:
+    """Return the presentation a section was given, under the provider's own.
+
+    Three levels, narrowest first: what the section says, then what the
+    provider would prefer, then None for "the card decides". A provider gets a
+    say because some of them are a shape rather than a list — a date control
+    wants no day column beside it and no heading above it, whatever the card
+    asked for generally — and it is still only a default, so a section that
+    sets the key explicitly wins.
+
+    None is read as not having said, rather than as an answer. Writing
+    ``show_title: null`` to mean "false" is nobody's intent, and treating it
+    as an answer would make a provider's defaults unreachable from YAML that
+    merely mentioned the key.
+    """
+    defaults = provider.defaults if provider is not None else {}
+    look: dict[str, Any] = {}
+    for conf_key in _LOOK_KEYS:
+        value = config.get(conf_key)
+        look[conf_key] = defaults.get(conf_key) if value is None else value
+    return look
 
 
 def _failed(

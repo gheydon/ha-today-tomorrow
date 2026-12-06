@@ -14,10 +14,18 @@ import type { CardConfig, Day, Payload, RenderContext, Section } from './types';
 
 const CARD_TYPE = 'today-tomorrow-card';
 
+/**
+ * How far from today the card will go, matching `MAX_ANCHOR` in `const.py`.
+ *
+ * The backend refuses anything further, so holding the same number here is
+ * what makes a stuck arrow stop rather than resubscribe into an error.
+ */
+const MAX_ANCHOR = 365;
+
 registerBuiltIns(registry());
 
 interface HomeAssistant {
-  locale: { language: string; time_format?: string };
+  locale: { language: string; time_format?: string; date_format?: string };
   config: { time_zone: string };
   connection: {
     subscribeMessage: <T>(
@@ -32,11 +40,22 @@ class TodayTomorrowCard extends LitElement {
     hass: { attribute: false },
     _payload: { state: true },
     _error: { state: true },
+    _anchor: { state: true },
   };
 
   hass?: HomeAssistant;
 
   private _config?: CardConfig;
+  /**
+   * Where the card is pointing, in days from today.
+   *
+   * Runtime state rather than configuration: stepping to tomorrow is looking
+   * at something, not changing the card, so it lasts as long as the card is
+   * on screen and starts again from `offset` on the next load. Writing it
+   * back to the configuration would edit the dashboard for everyone in the
+   * house because one person pressed an arrow.
+   */
+  private _anchor = 0;
   private _payload?: Payload;
   private _error?: string;
   private _unsubscribe?: () => Promise<void>;
@@ -72,10 +91,17 @@ class TodayTomorrowCard extends LitElement {
       }
     }
     this._config = config;
+    // Back to where the configuration says the card starts. The card has
+    // genuinely changed, and carrying a step taken against the old one over
+    // to the new one would be remembering the wrong thing.
+    this._anchor = this._clamp(config.offset ?? 0);
     // The subscription is keyed on the configuration, so editing the card in
     // place resubscribes instead of showing yesterday's answer.
     this._subscribe();
   }
+
+  /** Watches the date control, so the room kept for it follows its width. */
+  private _sizes?: ResizeObserver;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -87,6 +113,7 @@ class TodayTomorrowCard extends LitElement {
     super.disconnectedCallback();
     this._unwatchRegistry?.();
     this._unwatchRegistry = undefined;
+    this._sizes?.disconnect();
     void this._teardown();
   }
 
@@ -123,6 +150,7 @@ class TodayTomorrowCard extends LitElement {
       type: 'today_tomorrow/subscribe',
       plugins: this._config.plugins,
       days: this._config.days ?? 2,
+      offset: this._anchor,
     };
     const fingerprint = JSON.stringify(request);
     if (fingerprint === this._subscribedTo) {
@@ -158,17 +186,111 @@ class TodayTomorrowCard extends LitElement {
     })();
   }
 
-  /** Day headings: named for the first two, then the weekday. */
-  private _dayLabel(iso: string, offset: number): string {
-    if (offset === 0) return 'Today';
-    if (offset === 1) return 'Tomorrow';
-    return new Intl.DateTimeFormat(this.hass?.locale.language, {
-      weekday: 'long',
-      timeZone: this.hass?.config.time_zone,
-    }).format(new Date(`${iso}T12:00:00`));
+  /** Keep an anchor inside what the backend will accept. */
+  private _clamp(offset: number): number {
+    return Math.max(-MAX_ANCHOR, Math.min(MAX_ANCHOR, Math.trunc(offset) || 0));
   }
 
-  private _context(section: Section, offset: number): RenderContext {
+  /**
+   * Move the card this many days, and resubscribe at the new anchor.
+   *
+   * Clamped here as well as on the way in, so a renderer offering a step is
+   * never the thing that decides how far the card will go.
+   */
+  private _shift(by: number): void {
+    const next = this._clamp(this._anchor + by);
+    if (next === this._anchor) {
+      return;
+    }
+    this._anchor = next;
+    this._subscribe();
+  }
+
+  /**
+   * How far a day is from today, which is not where it sits in the window.
+   *
+   * Taken from the payload rather than from `_anchor`: between pressing an
+   * arrow and the answer arriving they disagree, and the days on screen
+   * belong to the payload, so naming them from anything else would relabel
+   * yesterday as today for as long as the round trip takes.
+   */
+  private _distance(day: Day): number {
+    return day.offset + (this._payload?.anchor ?? this._anchor);
+  }
+
+  /** Day headings: named where a name reads better than a weekday does. */
+  /**
+   * The card's own name for a day.
+   *
+   * A word where there is one, then the weekday — which only says which day
+   * it is while there is one of each. A week out they start repeating, and
+   * "Tuesday" is either of two. So from a week away it becomes the date,
+   * written as the day and a short month, the month being exactly what the
+   * weekday failed to say. The year joins it only once the day has fallen
+   * into a different one from today, which is the only time it is news.
+   */
+  private _dayLabel(iso: string, distance: number): string {
+    if (distance === -1) return 'Yesterday';
+    if (distance === 0) return 'Today';
+    if (distance === 1) return 'Tomorrow';
+
+    const language = this.hass?.locale.language;
+    const timeZone = this.hass?.config.time_zone;
+    const day = new Date(`${iso}T12:00:00`);
+
+    // Seven, not eight: a week out is the same weekday as today, which is
+    // the first one the name cannot tell apart.
+    if (Math.abs(distance) < 7) {
+      return new Intl.DateTimeFormat(language, { weekday: 'long', timeZone }).format(day);
+    }
+
+    // Today worked back from the day on show rather than read off the
+    // browser's clock, which can be in another timezone and on another date.
+    const today = new Date(day);
+    today.setDate(today.getDate() - distance);
+
+    return this._shortDate(day, today.getFullYear() !== day.getFullYear());
+  }
+
+  /**
+   * A day and a short month, in the order the person asked for.
+   *
+   * Home Assistant lets someone choose the order of a date separately from
+   * their language — the same corner of the profile the card already obeys
+   * for the clock. The parts are formatted in the language and then put in
+   * that order, rather than borrowing a locale that happens to arrange them
+   * the right way and taking its month names along with it.
+   */
+  private _shortDate(day: Date, withYear: boolean): string {
+    const format = new Intl.DateTimeFormat(this.hass?.locale.language, {
+      day: 'numeric',
+      month: 'short',
+      year: withYear ? 'numeric' : undefined,
+      timeZone: this.hass?.config.time_zone,
+    });
+
+    const order = this.hass?.locale.date_format;
+    if (order !== 'DMY' && order !== 'MDY' && order !== 'YMD') {
+      // "language" and "system" both mean "however this language writes it",
+      // which is the one arrangement Intl already knows.
+      return format.format(day);
+    }
+
+    const part: Record<string, string> = {};
+    for (const piece of format.formatToParts(day)) {
+      if (piece.type !== 'literal') part[piece.type] = piece.value;
+    }
+    const year = withYear ? part.year : undefined;
+    if (order === 'YMD') {
+      return [year, part.month, part.day].filter(Boolean).join(' ');
+    }
+    if (order === 'MDY') {
+      return `${part.month} ${part.day}${year ? `, ${year}` : ''}`;
+    }
+    return [part.day, part.month, year].filter(Boolean).join(' ');
+  }
+
+  private _context(section: Section, day: Day, layout: 'rows' | 'inline'): RenderContext {
     const language = this.hass?.locale.language;
     const timeZone = this.hass?.config.time_zone;
     // The backend sends Home Assistant's own dates and times. Formatting them
@@ -177,8 +299,18 @@ class TodayTomorrowCard extends LitElement {
     const hour12 = this.hass?.locale.time_format === '12';
     return {
       section,
-      day: section.days[offset],
-      offset,
+      // The day itself, not `section.days[offset]`: a section can be showing
+      // a subset of the window, so its days are not indexed by their offsets
+      // and looking one up that way finds the wrong day or none at all.
+      day,
+      offset: day.offset,
+      anchor: this._payload?.anchor ?? this._anchor,
+      // The resolved one, not `section.layout`: a banner asks for nothing and
+      // gets `inline`, and a renderer told only what was asked would draw a
+      // column inside a line.
+      layout,
+      dayLabel: (which) => this._dayLabel(which.date, this._distance(which)),
+      shift: (by) => this._shift(by),
       formatTime: (iso) =>
         new Intl.DateTimeFormat(language, {
           hour: 'numeric',
@@ -186,12 +318,9 @@ class TodayTomorrowCard extends LitElement {
           hour12: this.hass?.locale.time_format === 'language' ? undefined : hour12,
           timeZone,
         }).format(new Date(iso)),
-      formatDate: (iso) =>
-        new Intl.DateTimeFormat(language, {
-          day: 'numeric',
-          month: 'short',
-          timeZone,
-        }).format(new Date(`${iso}T12:00:00`)),
+      // The same arrangement the day names use, so a plugin writing a date
+      // and the column beside it do not disagree about which comes first.
+      formatDate: (iso) => this._shortDate(new Date(`${iso}T12:00:00`), false),
     };
   }
 
@@ -236,20 +365,26 @@ class TodayTomorrowCard extends LitElement {
       return nothing;
     }
 
-    const items = (day: Day, offset: number) => {
-      const context = this._context(section, offset);
+    const items = (day: Day) => {
+      const context = this._context(section, day, layout);
       // The icon is stripped from the item rather than left to each renderer
       // to suppress. Every renderer already draws `item.icon` or nothing, so
       // doing it here means a third-party one obeys `show_icons` without
       // having to know the option exists.
       const drawn = showIcons ? day.items : day.items.map((item) => ({ ...item, icon: null }));
       return drawn.length
-        ? drawn.map((item) => (renderer?.render ?? renderItem)(item, context))
+        ? drawn.map((item) => {
+            // An item may name its own renderer, which is how the things a
+            // group gathered still draw as themselves instead of as whatever
+            // draws a group.
+            const own = item.renderer ? plugins.get(item.renderer) : undefined;
+            return ((own ?? renderer)?.render ?? renderItem)(item, context);
+          })
         : html`<div class="item empty">—</div>`;
     };
 
-    const label = (day: Day, offset: number) =>
-      showDays ? html`<div class="day">${this._dayLabel(day.date, offset)}</div>` : nothing;
+    const label = (day: Day) =>
+      showDays ? html`<div class="day">${this._dayLabel(day.date, this._distance(day))}</div>` : nothing;
 
     let body;
     if (section.error) {
@@ -270,14 +405,14 @@ class TodayTomorrowCard extends LitElement {
       // than a row per day. For a section whose answer is a few words, a grid
       // is more structure than the content deserves.
       body = html`<div class="inline">
-        ${days.map((day) => [label(day, day.offset), items(day, day.offset)])}
+        ${days.map((day) => [label(day), items(day)])}
       </div>`;
     } else {
       body = days.map(
         (day) => html`
           <div class="row ${showDays ? '' : 'no-days'}">
-            ${label(day, day.offset)}
-            <div class="items">${items(day, day.offset)}</div>
+            ${label(day)}
+            <div class="items">${items(day)}</div>
           </div>
         `,
       );
@@ -297,6 +432,45 @@ class TodayTomorrowCard extends LitElement {
         ${body}
       </div>
     `;
+  }
+
+  /**
+   * Give back the room the arrows take out of the flow.
+   *
+   * On a line the arrows are positioned rather than laid out, which is what
+   * keeps the sentence beside them centred on the card instead of on what is
+   * left of it. The space they occupy has to be reserved all the same, and on
+   * both sides — reserving only their own would centre the sentence on the
+   * remainder — or a long line runs underneath them instead of wrapping above.
+   *
+   * Measured rather than written into the stylesheet because only the browser
+   * knows how wide a word is, and the Today button's word is configurable.
+   */
+  private _reserve = (): void => {
+    for (const line of this.renderRoot.querySelectorAll<HTMLElement>('.inline')) {
+      const arrows = line.querySelector<HTMLElement>(':scope > .date-arrows');
+      line.style.paddingInline = arrows ? `${arrows.offsetWidth + 12}px` : '';
+    }
+  };
+
+  /**
+   * Watch the arrows rather than measuring them once.
+   *
+   * A card is built before it is placed, so at the end of its first draw it
+   * has no size yet and measuring then reserves nothing. Watching catches the
+   * moment it gains one, and afterwards catches a relabelled button, a theme
+   * with a different font, and the icons finishing loading.
+   */
+  protected override updated(): void {
+    this._sizes?.disconnect();
+    const arrows = this.renderRoot.querySelectorAll<HTMLElement>('.inline > .date-arrows');
+    if (arrows.length) {
+      this._sizes ??= new ResizeObserver(this._reserve);
+      for (const element of arrows) {
+        this._sizes.observe(element);
+      }
+    }
+    this._reserve();
   }
 
   protected override render(): TemplateResult {
@@ -470,6 +644,112 @@ class TodayTomorrowCard extends LitElement {
     }
     .item.workday.no .icon {
       color: var(--disabled-text-color);
+    }
+    /* type: date — the control for moving the card off today.
+
+       In a column it is a line of its own: three columns with equal outer
+       ones, so the arrows sit hard right where they are always in the same
+       place and the day name is still centred on the row rather than pushed
+       off by their width. */
+    .date-nav {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+    }
+    .date-nav .date-name {
+      grid-column: 2;
+      justify-self: center;
+    }
+    .date-nav .date-arrows {
+      grid-column: 3;
+      justify-self: end;
+    }
+    /* On a line — a banner, or anything else grouped — it has company. The
+       day name becomes an ordinary item and centres along with the rest of
+       the sentence, while the arrows leave the flow for the right edge, so
+       adding the control does not shove what it sits beside off centre. The
+       padding is the room kept clear for them: a long line wraps rather than
+       running underneath. Both rules are inside the same :has(), so a browser
+       without it leaves the arrows in the flow instead of adrift. */
+    .inline:has(> .date-arrows) {
+      position: relative;
+    }
+    .inline:has(> .date-arrows) > .date-arrows {
+      white-space: nowrap;
+      position: absolute;
+      inset-inline-end: 0;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    .date-name {
+      font-size: 0.9em;
+      color: var(--secondary-text-color);
+      white-space: nowrap;
+    }
+    .date-arrows {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .date-nav button,
+    .date-arrows button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      margin: 0;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      cursor: pointer;
+      border-radius: 50%;
+    }
+    /* Underlined rather than given a border: it only becomes a button once
+       the card is off today, and a box appearing around the day name would be
+       a bigger change than the thing it is announcing. */
+    button.date-name {
+      text-decoration: underline dotted;
+      text-underline-offset: 3px;
+    }
+    .date-arrows .date-step {
+      --mdc-icon-size: 20px;
+      padding: 2px;
+    }
+    /* A word, so it says what it does without being discovered. Padded into a
+       pill rather than left as bare text, which is what stops it reading as
+       the label for the arrow beside it. */
+    .date-arrows .date-today {
+      font-size: 0.9em;
+      color: var(--secondary-text-color);
+      border-radius: 12px;
+      padding: 1px 8px;
+      white-space: nowrap;
+    }
+    .date-nav button:hover:not(:disabled),
+    .date-arrows button:hover:not(:disabled) {
+      color: var(--primary-text-color);
+    }
+    .date-arrows .date-today:hover:not(:disabled) {
+      background: var(--divider-color);
+    }
+    .date-nav button:disabled,
+    .date-arrows button:disabled {
+      color: var(--disabled-text-color);
+      cursor: default;
+    }
+    .section.banner .date-name,
+    .section.banner .date-nav button,
+    .section.banner .date-arrows button {
+      color: #fff;
+    }
+    .section.banner .date-arrows .date-today:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.2);
+    }
+    .section.banner .date-nav button:disabled,
+    .section.banner .date-arrows button:disabled {
+      color: rgba(255, 255, 255, 0.5);
     }
     .section-error,
     .card-error {

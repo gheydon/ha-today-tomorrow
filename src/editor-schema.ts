@@ -12,6 +12,9 @@ import type { FormField, ProviderDescription } from './types';
 export const CARD_FIELDS: FormField[] = [
   { name: 'title', selector: { text: {} } },
   { name: 'days', selector: { number: { min: 1, max: 7, mode: 'box' } } },
+  // Where the card starts, not where it is: a `date` section moves it from
+  // here, and that movement is never written back to the configuration.
+  { name: 'offset', selector: { number: { min: -365, max: 365, mode: 'box' } } },
 ];
 
 /** Presentation, which the card sets for everything and a section can override. */
@@ -53,6 +56,13 @@ const LABELS: Record<string, string> = {
   title: 'Title',
   icon: 'Icon',
   days: 'Days to show',
+  offset: 'Start this many days from today',
+  min: 'Furthest back it will go',
+  max: 'Furthest forward it will go',
+  step: 'Days moved per press',
+  show_label: 'Show which day it is on',
+  show_today: 'Add a Today button',
+  today_label: 'What that button says',
   show_empty: 'Show days with nothing on',
   show_day_labels: 'Show the day column',
   show_title: 'Show the heading',

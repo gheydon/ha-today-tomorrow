@@ -70,6 +70,7 @@ plugins:
 | `plugins` | required | The providers to show, in the order they appear |
 | `title` | none | Card heading |
 | `days` | `2` | How many days from today, up to 7 |
+| `offset` | `0` | Where the window starts, in days from today; `-1` starts yesterday |
 | `show_empty` | `true` | Keep a day's row when its provider found nothing |
 | `show_day_labels` | `true` | Show the left column of day names |
 | `show_title` | `true` | Show each section's heading |
@@ -155,8 +156,8 @@ wording options of its own:
 ```
 
 In scope: `item` (every field the card receives — `label`, `detail`, `icon`, `start`, `end`,
-`all_day`, `state`, `placeholder`, `data`), plus the same `day`, `date`, `offset` and `is_today`
-the `template` provider gets. Rendering happens once in Python, for the same reason: every viewer
+`all_day`, `state`, `placeholder`, `data`), plus the same `day`, `date`, `offset`, `distance`
+and `is_today` the `template` provider gets. Rendering happens once in Python, for the same reason: every viewer
 sees the same words at the same moment.
 
 An empty render clears the detail or the icon. A template that fails for *every* item is reported
@@ -181,9 +182,9 @@ In scope:
 
 | | |
 | --- | --- |
-| `days` | Every day, each with `date`, `day`, `offset`, `is_today` and `items` |
+| `days` | Every day, each with `date`, `day`, `offset`, `distance`, `is_today` and `items` |
 | `items` | Every item across every day, flattened |
-| `today` | The first day's items |
+| `today` | The first day's items — the first row shown, which is today unless the card has been moved |
 | `tomorrow` | The second day's items, or empty |
 
 Each item is the same mapping the card receives — `label`, `detail`, `icon`, `start`, `end`,
@@ -308,6 +309,30 @@ something found, so it cannot keep a section alive on its own. A plugin that *fa
 hidden: "nothing on" and "I could not tell you" are different answers, and a section that vanished
 because its entity was renamed would be the worst of both. If every section hides itself, the card
 says "Nothing on" rather than drawing an empty box.
+
+### How days are named
+
+The day column, and the `date` control's own label, use one rule:
+
+| How far from today | Reads as |
+| --- | --- |
+| yesterday, today, tomorrow | **Yesterday**, **Today**, **Tomorrow** |
+| anything else inside a week | the weekday — **Thursday** |
+| a week or more away | the date — **13 Dec** |
+| …and in a different year from today | the date with the year — **3 Jan 2027** |
+
+A weekday name only says which day it is while there is one of each. Exactly a week out is the
+same weekday as today, so that is where it stops and the date takes over — the month being the
+thing the weekday failed to say. The year is added only once it is actually news, which is when
+the day has fallen into a different calendar year from today, not when it is merely twelve months
+off.
+
+A card that never leaves today and tomorrow never sees any of this. It matters once a `date`
+control is stepping the card around, or `offset` has set it somewhere else to begin with.
+
+The month and weekday are written in your Home Assistant language, by the browser, and the whole
+rule is the card's rather than the backend's — `dayLabel(day)` on the render context gives a
+plugin the same answer.
 
 ## The providers that ship
 
@@ -578,12 +603,107 @@ viewer sees the same answer at the same moment.
 | `icon_template` | none | Renders the icon |
 | `hide_empty` | `true` | Drop the row when the label renders blank |
 
-In scope: `day` (a date), `date` (ISO string), `offset` (`0` is today) and `is_today`. Use
-`offset` rather than `is_today` if you might ask for more than two days.
+In scope: `day` (a date), `date` (ISO string), `offset`, `distance` and `is_today`. Use `offset`
+rather than `is_today` if you might ask for more than two days.
+
+`offset` is where the day sits in the window — `0` is the first day shown — which is what you want
+for indexing a forecast. `distance` is how far it is from today, which is the same number until a
+`date` section moves the card, and `is_today` is `distance == 0`.
 
 A template that fails on **every** day is reported as the section's error, because a typo should
 not look like an empty diary. One that fails on only some days keeps the days it managed and logs
 the rest: with several days in play, that is usually an entity missing on one of them.
+
+### `date`
+
+The odd one out. Every other provider answers *what is on this day*; this one answers *which day*,
+and what it draws is a control rather than information: two arrows that move the whole card
+backwards and forwards.
+
+```yaml
+type: custom:today-tomorrow-card
+days: 2
+plugins:
+  - type: date
+  - type: group
+    variant: banner
+    plugins:
+      - type: weather
+        entity: weather.home
+      - type: workday
+        entity: calendar.school_term
+  - type: calendar
+    entity: calendar.family
+```
+
+| Option | Default | |
+| --- | --- | --- |
+| `min` | `-365` | Furthest back the arrows will go, in days from today |
+| `max` | `365` | Furthest forward |
+| `step` | `1` | Days moved per press |
+| `show_label` | `true` | Show which day the card is on, centred on the row |
+| `show_today` | `false` | Add a **Today** button between the arrows |
+| `today_label` | `Today` | What that button says |
+
+The arrows sit hard right, where they are always in the same place; the day name is centred on the
+row. An arrow that would pass `min` or `max` is disabled rather than doing nothing.
+
+There are two ways back to today, and you get exactly one of them. By default the day name becomes
+a button once the card is off today — no extra furniture, but you have to find it. `show_today`
+puts a **Today** button between the arrows instead, which says so out loud; the day name then goes
+back to being a label. It is disabled, not hidden, while the card is already on today, so the row
+does not change width as you step.
+
+`today_label` is what that button says — `Now`, `Back`, or the word for it in your own language.
+
+With that button there, the day name is dropped while the card is on today: the button has already
+said which day it is, and *Now · Today* is the same fact twice. Step away and the name comes back,
+because *Tuesday · Now* is two facts rather than one. The room kept for the control is measured
+after drawing rather than written into the stylesheet, so a longer word pushes the line over
+instead of running underneath it.
+
+It takes one line of its own and draws no heading, no day name beside it and no empty rows for the
+other days of the window — a control wants none of that furniture. Each of those is an ordinary
+section option, so setting `show_title: true` puts the heading back.
+
+Three things are worth knowing:
+
+**It moves the card, not itself.** Every section is always answering about the same days, so one
+`date` section anywhere on the card moves all of them. Two of them on one card is two handles on
+the same door.
+
+**Where it is, is not saved.** Stepping to tomorrow is looking at something, not editing the
+dashboard, so it lasts as long as the card is on screen and starts again from `offset` on the next
+load. A card on a wall tablet that someone nudged is back where it belongs after a refresh.
+
+**`offset` is relative, and stays relative.** A card sitting on tomorrow at midnight rolls over to
+the new tomorrow, like every other card, rather than staying on a date that has since gone past.
+
+**In a group it changes shape.** On a line rather than in a column, the arrows leave the flow for
+the right-hand edge and the day name becomes an ordinary item, centred along with everything else.
+So the banner still reads as the sentence it was, with the control beside it rather than through
+it:
+
+```yaml
+  - type: group
+    variant: banner
+    color: var(--info-color)
+    plugins:
+      - type: date
+        show_today: true
+        today_label: Back
+      - type: workday
+        entity: calendar.school_term
+      - type: weather
+        entity: weather.home
+```
+
+which draws as `Today · School day · Partly cloudy 19–24°C` centred in the banner, with
+`‹ Back ›` pinned to its right-hand end.
+
+Room is kept clear on both sides, not just the control's own — reserving one side would centre the
+sentence on what is left of the banner rather than on the banner. A line too long for what remains
+wraps above the control instead of running underneath it.
 
 ## Writing your own
 
@@ -664,7 +784,74 @@ so load order does not matter here either.
 
 `context` carries `formatTime` and `formatDate`. Use them rather than formatting yourself: the
 backend deliberately sends raw ISO timestamps, because whether a time reads as `19:00` or
-`7:00 pm` is the browser's business, not Python's.
+`7:00 pm` is the browser's business, not Python's. `dayLabel(day)` is the card's own naming, by
+the rule in [How days are named](#how-days-are-named).
+
+It also carries `anchor`, how far the card is from today in days, and `shift(by)`, which moves it
+and resubscribes. That is how the built-in `date` control works, and there is nothing privileged
+about it: `shift(-context.anchor)` goes back to today, and the card clamps whatever it is given.
+
+`layout` is the one in force — `rows` or `inline` — with the card's default and a banner's own
+preference already applied, which `section.layout` has not. Check it if your renderer should draw
+differently on a line than in a column; the `date` control uses it to decide whether to take the
+full width or pin itself to the right-hand edge.
+
+A renderer is chosen by the section's type, except where an item names one itself. That is what a
+`group` sets on everything it gathers, so a bin merged onto a line with the weather still draws as
+a bin rather than as whatever draws a group.
+
+A Python provider can say how it would rather be presented, for the cases where it is a shape
+rather than a list:
+
+```python
+class DateProvider(Provider):
+    defaults = {"show_day_labels": False, "show_title": False}
+```
+
+Only the keys the resolver owns, and only ever a default: a section that sets one explicitly wins,
+a card that sets it card-wide does not.
+
+### Restyling with card-mod
+
+[card-mod](https://github.com/thomasloven/lovelace-card-mod) works on this card. A `card_mod:` key
+at card level is passed through untouched — the card ignores what it does not recognise, and only
+ever sends its `plugins`, `days` and `offset` to the backend.
+
+```yaml
+type: custom:today-tomorrow-card
+card_mod:
+  style: |
+    ha-card { --tt-banner: #2d6a4f; }
+    .item .label { font-weight: 600; }
+    .section.banner { border-radius: 24px !important; }
+plugins: [...]
+```
+
+**Ties go to the card.** Its own styles live in a constructed stylesheet, which the browser cascades
+*after* the `<style>` card-mod adds, so a rule of equal specificity loses even though it was written
+later. Anything the card already sets — `border-radius` on a banner, `--mdc-icon-size` on the arrows
+— needs `!important` or more specificity. Anything the card does not set, such as `font-weight` or a
+custom property like `--tt-banner`, applies as written. The two values the card writes as inline
+styles, a banner's `--tt-banner` and the room reserved beside the `date` control, need `!important`
+for the same reason.
+
+For a banner's colour prefer setting `--tt-banner` over `background`: it is the supported way in and
+needs no `!important`.
+
+The class names above are the hooks: `.content`, `.section` (plus `.banner`), `.section-title`,
+`.row` / `.row.no-days`, `.inline`, `.day`, `.items`, `.item` (plus `.muted`, `.empty`, `.bin`,
+`.workday.yes`, `.workday.no`) with `.label`, `.icon`, `.when` and `.detail` inside it, the `date`
+control's `.date-nav`, `.date-name`, `.date-arrows`, `.date-step` and `.date-today`, and
+`.section-error`, `.card-error`, `.loading` and `.nothing` for the cases where there is nothing to
+draw.
+
+Restyling the `date` control is safe: the room kept clear beside it is measured from the control
+itself, so a bigger button or wider icons move the sentence over rather than ending up underneath
+it.
+
+A `card_mod` key written inside a *plugin* is rejected, because each provider validates its own
+options strictly. Only the card-level one is passed through — which is the only one card-mod reads
+anyway.
 
 ## How it fits together
 

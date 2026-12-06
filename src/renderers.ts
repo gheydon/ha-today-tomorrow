@@ -36,6 +36,96 @@ export function renderItem(item: Item, context: RenderContext) {
   `;
 }
 
+/**
+ * The date control: arrows that move the card, and where it is pointing.
+ *
+ * Two shapes, because the two layouts want different things of it. In a
+ * column it is a line of its own, so it takes the whole width: day name
+ * centred, arrows hard right. On a line — which is what a banner or a group
+ * is — it has company, so the day name joins the flow and centres with
+ * everything else, and only the arrows are pinned to the right edge. Adding
+ * the control to a group therefore leaves the sentence where it was.
+ */
+function renderDate(item: Item, context: RenderContext) {
+  const data = item.data as {
+    min?: number;
+    max?: number;
+    step?: number;
+    show_label?: boolean;
+    show_today?: boolean;
+    today_label?: string;
+  };
+  const step = Math.max(1, Math.trunc(data.step ?? 1));
+  const min = data.min ?? -365;
+  const max = data.max ?? 365;
+  const away = context.anchor !== 0;
+  const today = data.show_today === true;
+  // Blank falls back rather than drawing an empty button: a control with
+  // nothing on it is a gap the card has no way to explain.
+  const todayLabel = (data.today_label ?? '').trim() || 'Today';
+  const name = context.dayLabel(context.day);
+  const describe = (word: string) => (step === 1 ? `${word} day` : `${word} ${step} days`);
+  const home = () => context.shift(-context.anchor);
+
+  // Between the arrows rather than beside them: it is the middle of the three
+  // places the card can be sent, and the group reads as one control instead
+  // of a pair with something tacked on. Disabled rather than dropped when
+  // there is nowhere to go back to, so the row does not change width as the
+  // card moves.
+  const arrows = html`
+    <div class="date-arrows">
+      <button
+        class="date-step"
+        title=${describe('Previous')}
+        aria-label=${describe('Previous')}
+        ?disabled=${context.anchor - step < min}
+        @click=${() => context.shift(-step)}
+      >
+        <ha-icon icon="mdi:chevron-left"></ha-icon>
+      </button>
+      ${today
+        ? html`<button
+            class="date-today"
+            title="Back to today"
+            ?disabled=${!away}
+            @click=${home}
+          >
+            ${todayLabel}
+          </button>`
+        : nothing}
+      <button
+        class="date-step"
+        title=${describe('Next')}
+        aria-label=${describe('Next')}
+        ?disabled=${context.anchor + step > max}
+        @click=${() => context.shift(step)}
+      >
+        <ha-icon icon="mdi:chevron-right"></ha-icon>
+      </button>
+    </div>
+  `;
+
+  // The day name says which day the card is on, which on today is the one
+  // thing the Today button has already said. So with that button there it
+  // appears only once the card has moved: "Now" beside "Today" is the same
+  // fact twice, while "Tuesday" beside it is the pair of facts worth having.
+  //
+  // It carries the way back only when nothing else does — never while the
+  // card is already on today, since a control that does nothing is worse
+  // than no control, and never alongside the Today button, since two things
+  // offering the same press is a guess about which one did it.
+  const label =
+    data.show_label === false || (today && !away)
+      ? nothing
+      : away && !today
+        ? html`<button class="date-name" title="Back to today" @click=${home}>${name}</button>`
+        : html`<span class="date-name">${name}</span>`;
+
+  return context.layout === 'inline'
+    ? html`${label}${arrows}`
+    : html`<div class="date-nav">${label}${arrows}</div>`;
+}
+
 export function registerBuiltIns(target: PluginRegistry): void {
   for (const type of ['calendar', 'template']) {
     target.register({ type, render: renderItem });
@@ -54,6 +144,8 @@ export function registerBuiltIns(target: PluginRegistry): void {
       </div>
     `,
   });
+
+  target.register({ type: 'date', render: renderDate });
 
   // Yes or no, so the state does the talking and the label follows it.
   target.register({

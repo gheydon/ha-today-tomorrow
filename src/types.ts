@@ -20,6 +20,8 @@ export interface Item {
   state: string | null;
   /** True on a row standing in for having found nothing, like "No collection". */
   placeholder: boolean;
+  /** Which renderer draws this, where it is not the section's own. */
+  renderer: string | null;
   /** Whatever the provider wanted to pass its own renderer. */
   data: Record<string, unknown>;
 }
@@ -54,6 +56,14 @@ export interface Section {
 
 export interface Payload {
   dates: string[];
+  /**
+   * Where the window starts, in days from today.
+   *
+   * A day's `offset` is its place in the window, which is only the same thing
+   * when the card is sitting on today. Adding this to it gives the distance
+   * from today, which is what decides whether a day is called Yesterday.
+   */
+  anchor: number;
   sections: Section[];
 }
 
@@ -120,6 +130,14 @@ export interface CardConfig {
   show_icons?: boolean;
   /** Default layout for every section. */
   layout?: 'rows' | 'inline';
+  /**
+   * Where the card starts, in days from today: 0 is today, -1 is yesterday.
+   *
+   * A starting point rather than a fixed date, so a card left on a wall is
+   * still showing the same thing relative to today next week. A `date`
+   * section moves it from here; this is only where it begins.
+   */
+  offset?: number;
   plugins: PluginConfig[];
 }
 
@@ -133,10 +151,30 @@ export interface CardConfig {
 export interface RenderContext {
   section: Section;
   day: Day;
-  /** 0 is today. */
+  /** Where this day sits in the window; 0 is the first day shown. */
   offset: number;
+  /** Where the window starts, in days from today. */
+  anchor: number;
+  /**
+   * The layout actually in force, with the card's default and a banner's
+   * own preference already applied.
+   *
+   * `section.layout` is only what the section asked for, which is usually
+   * nothing. A renderer that draws differently in a line than in a column
+   * needs the answer rather than the request.
+   */
+  layout: 'rows' | 'inline';
   formatTime: (iso: string) => string;
   formatDate: (iso: string) => string;
+  /** The card's own name for a day: Yesterday, Today, Tomorrow, or a weekday. */
+  dayLabel: (day: Day) => string;
+  /**
+   * Move the card this many days, or back to today with `shift(-anchor)`.
+   *
+   * The card clamps what it is given and resubscribes, so a renderer can
+   * offer a step without knowing how far the card is willing to go.
+   */
+  shift: (by: number) => void;
 }
 
 export interface ItemRenderer {
