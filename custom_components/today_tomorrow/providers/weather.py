@@ -20,7 +20,12 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN
 from homeassistant.components.weather import WeatherEntityFeature
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SUPPORTED_FEATURES,
+    STATE_UNAVAILABLE,
+)
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
@@ -171,6 +176,15 @@ class WeatherProvider(Provider):
                 "or its integration may have failed to load."
             )
 
+        if state.state == STATE_UNAVAILABLE:
+            # As with a calendar: unavailable entities are skipped rather than
+            # asked, so the action matches nothing and fails without saying
+            # which entity it meant.
+            raise ProviderError(
+                f"{entity_id} is unavailable, so it has nothing to answer with. "
+                "Check whether the integration behind it has finished starting."
+            )
+
         kind = config.get(CONF_FORECAST, FORECAST_DAILY)
         # Asked up front rather than left to the action, whose own complaint
         # arrives with an exception class name in front of it and does not say
@@ -183,13 +197,19 @@ class WeatherProvider(Provider):
                 + (f"It offers: {', '.join(offered)}." if offered else "It offers none.")
             )
 
-        response = await self.hass.services.async_call(
-            WEATHER_DOMAIN,
-            SERVICE_GET_FORECASTS,
-            {ATTR_ENTITY_ID: entity_id, "type": kind},
-            blocking=True,
-            return_response=True,
-        )
+        try:
+            response = await self.hass.services.async_call(
+                WEATHER_DOMAIN,
+                SERVICE_GET_FORECASTS,
+                {ATTR_ENTITY_ID: entity_id, "type": kind},
+                blocking=True,
+                return_response=True,
+            )
+        except HomeAssistantError as err:
+            # As with a calendar: the state is there to be found, the entity
+            # the action would ask is not, and the action does not say which
+            # one it failed to match.
+            raise ProviderError(f"{entity_id} could not be asked for a forecast: {err}") from err
         entries = (response or {}).get(entity_id, {}).get("forecast", [])
 
         units = self.hass.config.units

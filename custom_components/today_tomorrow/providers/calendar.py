@@ -16,8 +16,9 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.components.calendar import DOMAIN as CALENDAR_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
@@ -73,7 +74,8 @@ async def async_fetch_events(hass: HomeAssistant, entity_id: str, window: Window
     platform, and it is what resolves recurrence. The response is keyed by
     entity id because the action accepts several at once.
     """
-    if hass.states.get(entity_id) is None:
+    state = hass.states.get(entity_id)
+    if state is None:
         # Worth checking up front: the action's own complaint about matching no
         # entities does not name the entity, and a renamed calendar is the most
         # common way a working card stops working.
@@ -82,17 +84,38 @@ async def async_fetch_events(hass: HomeAssistant, entity_id: str, window: Window
             "or its integration may have failed to load."
         )
 
-    response = await hass.services.async_call(
-        CALENDAR_DOMAIN,
-        SERVICE_GET_EVENTS,
-        {
-            ATTR_ENTITY_ID: entity_id,
-            "start_date_time": window.start.isoformat(),
-            "end_date_time": window.end.isoformat(),
-        },
-        blocking=True,
-        return_response=True,
-    )
+    if state.state == STATE_UNAVAILABLE:
+        # The second most common way, and the one that reads as a bug in the
+        # card: an action skips an unavailable entity rather than asking it, and
+        # an action wanting a response that matched nothing fails outright. The
+        # usual cause is an integration still retrying its setup, which leaves
+        # the entity restored from the registry — there to be found, not there
+        # to answer.
+        raise ProviderError(
+            f"{entity_id} is unavailable, so it has nothing to answer with. "
+            "Check whether the integration behind it has finished starting."
+        )
+
+    try:
+        response = await hass.services.async_call(
+            CALENDAR_DOMAIN,
+            SERVICE_GET_EVENTS,
+            {
+                ATTR_ENTITY_ID: entity_id,
+                "start_date_time": window.start.isoformat(),
+                "end_date_time": window.end.isoformat(),
+            },
+            blocking=True,
+            return_response=True,
+        )
+    except HomeAssistantError as err:
+        # A state can outlive the entity behind it. The check above asks the
+        # state machine, but the action matches entities, so a calendar whose
+        # integration is unloaded or part-way through a reload still looks
+        # present and answers nothing. The action's own complaint names no
+        # entity at all, which on a card holding several calendars says
+        # nothing about which one to go and look at.
+        raise ProviderError(f"{entity_id} could not be asked for its events: {err}") from err
 
     raw = (response or {}).get(entity_id, {}).get("events", [])
     events = [parsed for event in raw if (parsed := _parse(event, window)) is not None]

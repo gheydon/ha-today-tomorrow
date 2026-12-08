@@ -8,9 +8,11 @@ from zoneinfo import ZoneInfo
 import pytest
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import ServiceCall, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from custom_components.today_tomorrow.models import Window
+from custom_components.today_tomorrow.provider import ProviderError
 from custom_components.today_tomorrow.providers.calendar import CalendarProvider, _parse
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
@@ -155,3 +157,66 @@ async def test_an_event_ending_at_midnight_is_still_one_day(hass) -> None:
     found = await provider.async_resolve({"entity": "calendar.family"}, window())
     assert DAYS[1] not in found
     assert found[DAYS[0]][0].detail is None
+
+
+def haunted(hass):
+    """A calendar whose state is there and whose entity is not.
+
+    What Home Assistant does when an action asking for a response matches no
+    entity, which is not the same as the entity being gone: the state machine
+    still has it.
+    """
+    hass.states.async_set("calendar.family", "on")
+
+    async def _handle(call: ServiceCall) -> dict:
+        raise HomeAssistantError(
+            "Service call requested response data but did not match any entities"
+        )
+
+    hass.services.async_register(
+        "calendar", "get_events", _handle, supports_response=SupportsResponse.ONLY
+    )
+    return CalendarProvider(hass)
+
+
+async def test_an_unavailable_calendar_says_so(hass) -> None:
+    """What a calendar looks like while its integration is still retrying.
+
+    The state is restored from the registry, so it is there to be found; the
+    entity behind it is not there to be asked, and the action skips it.
+    """
+    provider = haunted(hass)
+    hass.states.async_set("calendar.family", "unavailable", {"restored": True})
+    with pytest.raises(ProviderError, match="calendar.family is unavailable"):
+        await provider.async_resolve({"entity": "calendar.family"}, window())
+
+
+async def test_an_unavailable_calendar_is_not_called_at_all(hass) -> None:
+    """Asking an entity that cannot answer is a round trip for a worse message."""
+    asked = []
+
+    async def _handle(call: ServiceCall) -> dict:
+        asked.append(call.data[ATTR_ENTITY_ID])
+        return {call.data[ATTR_ENTITY_ID]: {"events": []}}
+
+    hass.states.async_set("calendar.family", "unavailable", {"restored": True})
+    hass.services.async_register(
+        "calendar", "get_events", _handle, supports_response=SupportsResponse.ONLY
+    )
+    with pytest.raises(ProviderError):
+        await CalendarProvider(hass).async_resolve({"entity": "calendar.family"}, window())
+    assert asked == []
+
+
+async def test_a_calendar_with_no_entity_behind_it_is_named(hass) -> None:
+    """The action's own complaint names nothing, so the card must."""
+    provider = haunted(hass)
+    with pytest.raises(ProviderError, match="calendar.family could not be asked"):
+        await provider.async_resolve({"entity": "calendar.family"}, window())
+
+
+async def test_the_reason_the_action_gave_is_kept(hass) -> None:
+    """Named, but not reworded into a guess: what went wrong is still there."""
+    provider = haunted(hass)
+    with pytest.raises(ProviderError, match="did not match any entities"):
+        await provider.async_resolve({"entity": "calendar.family"}, window())
