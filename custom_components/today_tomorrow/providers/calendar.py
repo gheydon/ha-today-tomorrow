@@ -64,6 +64,10 @@ class Event:
     # that happen to be on the card would call it the first.
     first: date
     last: date
+    # The offset the calendar stated, when that is not the one Home Assistant
+    # would have used at the time. None for anything local, for an all-day
+    # event, and for a platform that gave no usable zone.
+    other_timezone: str | None = None
 
 
 async def async_fetch_events(hass: HomeAssistant, entity_id: str, window: Window) -> list[Event]:
@@ -160,6 +164,11 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
         _LOGGER.debug("Skipping a calendar event with unreadable times: %s", event)
         return None
 
+    # Read before the conversion below, which is what loses the zone. Either
+    # end is enough: a flight booked in the zone it lands in starts local and
+    # ends somewhere else, and that is worth saying as much as the reverse.
+    other_timezone = _stated_offset(start, window) or _stated_offset(end, window)
+
     start = dt_util.as_local(start)
     end = dt_util.as_local(end)
     # The end is exclusive, so an event finishing exactly at midnight belongs
@@ -180,7 +189,36 @@ def _parse(event: Mapping[str, Any], window: Window) -> Event | None:
         days=days,
         first=first_day,
         last=last_day,
+        other_timezone=other_timezone,
     )
+
+
+def _offset_text(delta: timedelta) -> str:
+    """Return an offset written the way a calendar states it, like +10:00."""
+    total = int(delta.total_seconds())
+    sign = "-" if total < 0 else "+"
+    hours, rest = divmod(abs(total), 3600)
+    return f"{sign}{hours:02d}:{rest // 60:02d}"
+
+
+def _stated_offset(moment: datetime, window: Window) -> str | None:
+    """Return the offset a calendar gave, when it is not the local one.
+
+    Compared against Home Assistant's offset *at that moment* rather than at
+    today. Half a year's events sit an hour off the other half's wherever the
+    clocks change, so comparing against now would call every winter event
+    foreign all summer.
+
+    UTC is not treated as a zone. Several integrations serialise in UTC as a
+    storage convention rather than because the event belongs there, so
+    counting it would mark ordinary local events as being somewhere else.
+    """
+    stated = moment.utcoffset()
+    if stated is None or stated == timedelta(0):
+        return None
+    if stated == moment.astimezone(window.tz).utcoffset():
+        return None
+    return _offset_text(stated)
 
 
 def _span(first: date, last: date, window: Window) -> tuple[date, ...]:
@@ -273,6 +311,10 @@ class CalendarProvider(Provider):
         }
         if event.description:
             data["description"] = event.description
+        if event.other_timezone:
+            # The time on the card has been converted into local time, so the
+            # row says which offset it was actually booked in.
+            data["other_timezone"] = event.other_timezone
 
         # Appended rather than replacing the location: a multi-day event is
         # the one most likely to have somewhere attached to it, and losing the

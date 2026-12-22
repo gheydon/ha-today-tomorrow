@@ -9,6 +9,17 @@
 import { html, nothing } from 'lit';
 import type { Item, PluginRegistry, RenderContext } from './types';
 
+/**
+ * The offset a calendar stated, where it was not the local one.
+ *
+ * Set by the calendar provider, and only when the two differ, so its presence
+ * is the whole answer: there is nothing here to compare.
+ */
+function elsewhere(item: Item): string | null {
+  const stated = item.data?.other_timezone;
+  return typeof stated === 'string' && stated ? stated : null;
+}
+
 /** Times for a timed item, nothing for an all-day one. */
 function when(item: Item, context: RenderContext) {
   if (item.all_day || !item.start) {
@@ -17,7 +28,15 @@ function when(item: Item, context: RenderContext) {
   const start = context.formatTime(item.start);
   // An item ending at the same minute it starts reads oddly as a range.
   const end = item.end ? context.formatTime(item.end) : null;
-  return html`<span class="when">${end && end !== start ? `${start} – ${end}` : start}</span>`;
+  const times = end && end !== start ? `${start} – ${end}` : start;
+  const zone = elsewhere(item);
+  // Titled rather than written out: the row is usually narrow, and the offset
+  // matters to whoever stops to ask why the time is marked at all.
+  return zone
+    ? html`<span class="when elsewhere" title="Booked at UTC${zone}, shown in local time"
+        >${times}</span
+      >`
+    : html`<span class="when">${times}</span>`;
 }
 
 function icon(item: Item) {
@@ -26,8 +45,15 @@ function icon(item: Item) {
 
 /** The fallback, and what most providers want. */
 export function renderItem(item: Item, context: RenderContext) {
+  const classes = [
+    'item',
+    item.state === 'off' || item.placeholder ? 'muted' : '',
+    elsewhere(item) ? 'elsewhere' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return html`
-    <div class="item ${item.state === 'off' || item.placeholder ? 'muted' : ''}">
+    <div class="${classes}">
       ${icon(item)}
       <span class="label">${item.label}</span>
       ${when(item, context)}

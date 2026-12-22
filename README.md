@@ -386,6 +386,7 @@ yourself:
 | `first_day`, `last_day` | The event's own first and last dates, as `YYYY-MM-DD` |
 | `multi_day` | Whether `day_count` is more than one |
 | `all_day` | Whether it is an all-day event |
+| `other_timezone` | The offset the calendar stated, when it was not the local one. Absent otherwise |
 
 ```yaml
   - type: calendar
@@ -398,6 +399,23 @@ yourself:
 ```
 
 > Camping (until Mon 7 Dec)
+
+#### Events booked in another timezone
+
+An event your calendar stated in another timezone is drawn with its time marked, because the
+time on the card is a converted one and otherwise looks exactly like a local one. A meeting
+booked as 9am in Brisbane shows as 10am in Melbourne over summer, which is correct and not
+what you booked.
+
+The offset is compared at the event's own moment, not at today, so an event from the other
+side of a daylight-saving change is still read as local. UTC is not counted: several
+integrations serialise in UTC as a storage convention rather than because the event belongs
+there, and counting it would mark ordinary local events.
+
+**Most calendar platforms throw this away before the card sees it.** `caldav` and
+`local_calendar` both convert every event to Home Assistant's timezone as they read it, so
+nothing on them will ever be marked. `google` passes the event's own offset through, so it
+works there. Nothing in a card can recover a zone its calendar has already discarded.
 
 ### `workday`
 

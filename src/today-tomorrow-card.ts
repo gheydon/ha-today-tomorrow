@@ -636,6 +636,15 @@ class TodayTomorrowCard extends LitElement {
     .item.empty {
       color: var(--disabled-text-color);
     }
+    /* An event its calendar stated in another timezone. The time drawn here is
+       a converted one, which looks exactly like a local time and is the one
+       thing on the row that cannot be taken at face value — so the time is
+       what carries the mark, not the label. */
+    .item.elsewhere .when {
+      color: var(--warning-color);
+      border-bottom: 1px dotted currentColor;
+      cursor: help;
+    }
     .item.muted .icon {
       color: var(--disabled-text-color);
     }
