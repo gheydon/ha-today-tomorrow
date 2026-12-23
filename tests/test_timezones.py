@@ -133,8 +133,11 @@ async def test_the_card_is_told_which_offset_it_was(hass) -> None:
 def test_the_local_time_is_still_what_gets_shown() -> None:
     """Marking it must not change where the event sits or when it reads as."""
     event = _parse(
-        {"summary": "Brisbane standup", "start": "2026-12-20T09:00:00+10:00",
-         "end": "2026-12-20T10:00:00+10:00"},
+        {
+            "summary": "Brisbane standup",
+            "start": "2026-12-20T09:00:00+10:00",
+            "end": "2026-12-20T10:00:00+10:00",
+        },
         window(),
     )
     assert event is not None
