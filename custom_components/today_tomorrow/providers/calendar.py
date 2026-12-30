@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 import voluptuous as vol
@@ -32,6 +32,7 @@ CONF_LIMIT = "limit"
 CONF_ALL_DAY = "all_day"
 CONF_TIMED = "timed"
 CONF_SHOW_SPAN = "show_span"
+CONF_TOMORROW_BEFORE = "tomorrow_before"
 
 SERVICE_GET_EVENTS = "get_events"
 
@@ -42,6 +43,7 @@ CALENDAR_SCHEMA = vol.Schema(
         vol.Optional(CONF_ALL_DAY, default=True): cv.boolean,
         vol.Optional(CONF_TIMED, default=True): cv.boolean,
         vol.Optional(CONF_SHOW_SPAN, default=True): cv.boolean,
+        vol.Optional(CONF_TOMORROW_BEFORE): cv.time,
     }
 )
 
@@ -231,6 +233,40 @@ def _span(first: date, last: date, window: Window) -> tuple[date, ...]:
     return tuple(day for day in window.dates if first <= day <= last)
 
 
+def _starts_early_on(event: Event, day: date, cutoff: time, zone: tzinfo) -> bool:
+    """Whether an event is an early start on a given day.
+
+    All-day events are never carried. Without a start time there is nothing
+    for a cutoff to compare against, so every one of them would qualify and a
+    birthday would arrive a day early for as long as the option was on.
+
+    The comparison is against the event's own first day, so a trip already
+    under way is not carried back: it is not starting early, it started.
+
+    Read in the window's timezone rather than off the datetime as it arrives.
+    The card's days are cut at midnight there, so "before nine" has to mean
+    nine o'clock on the same clock that decided which day this is.
+    """
+    if event.all_day or event.start is None:
+        return False
+    return event.first == day and event.start.astimezone(zone).time() < cutoff
+
+
+def _looking_ahead(window: Window) -> Window:
+    """Return the window with the day after it added on the end.
+
+    For fetching and reading only — the extra day is never drawn. It is there
+    because the span arithmetic clips to the window, so an event that starts
+    the day after the card would be discarded before anything could ask what
+    time it began.
+    """
+    return Window(
+        dates=(*window.dates, window.dates[-1] + timedelta(days=1)),
+        tz=window.tz,
+        anchor=window.anchor,
+    )
+
+
 def capped(items: list[Item], limit: int) -> list[Item]:
     """Return at most ``limit`` events, plus a row for anything left out.
 
@@ -271,25 +307,57 @@ class CalendarProvider(Provider):
         {"name": CONF_ALL_DAY, "selector": {"boolean": {}}},
         {"name": CONF_TIMED, "selector": {"boolean": {}}},
         {"name": CONF_SHOW_SPAN, "selector": {"boolean": {}}},
+        {"name": CONF_TOMORROW_BEFORE, "selector": {"time": {}}},
     )
 
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
-        """Return each day's events."""
-        events = await async_fetch_events(self.hass, config[CONF_ENTITY], window)
+        """Return each day's events, and the next morning's if asked for."""
+        cutoff: time | None = config.get(CONF_TOMORROW_BEFORE)
+        # The day after the card. Fetched only so its early events can be
+        # carried back onto the last day, and never drawn in its own right.
+        ahead = window.dates[-1] + timedelta(days=1) if cutoff is not None else None
+        events = await async_fetch_events(
+            self.hass,
+            config[CONF_ENTITY],
+            _looking_ahead(window) if ahead is not None else window,
+        )
+
         found: dict[date, list[Item]] = {}
+        carried: list[Item] = []
         for event in events:
             if event.all_day and not config.get(CONF_ALL_DAY, True):
                 continue
             if not event.all_day and not config.get(CONF_TIMED, True):
                 continue
             for day in event.days:
-                found.setdefault(day, []).append(self._item(event, day, config))
+                # The day after the card is in the window that was fetched but
+                # is not one of the card's own, so it gets no row of its own.
+                if day in window.dates:
+                    found.setdefault(day, []).append(self._item(event, day, config))
+            if ahead is not None and _starts_early_on(event, ahead, cutoff, window.tz):
+                # Numbered against its own first day rather than the day it is
+                # shown on: an event starting tomorrow is on its own first day,
+                # and counting from the card's last day would call it day nought.
+                carried.append(self._item(event, event.first, config, carried=True))
+
+        # After the day's own events rather than in among them. They belong to
+        # a different day, and sorting them by time would put a 7am flight
+        # above this afternoon's appointments.
+        if carried:
+            found.setdefault(window.dates[-1], []).extend(carried)
 
         if (limit := config.get(CONF_LIMIT)) is not None:
             return {day: capped(items, limit) for day, items in found.items()}
         return found
 
-    def _item(self, event: Event, day: date, config: Mapping[str, Any]) -> Item:
+    def _item(
+        self,
+        event: Event,
+        day: date,
+        config: Mapping[str, Any],
+        *,
+        carried: bool = False,
+    ) -> Item:
         """Return the item for one event, on one of the days it covers.
 
         The times are passed through as they are rather than formatted. How a
@@ -311,6 +379,10 @@ class CalendarProvider(Provider):
         }
         if event.description:
             data["description"] = event.description
+        if carried:
+            # Which day this belongs to, because the time alone would not say.
+            # A row reading 7:20 am on today's card is an hour already gone.
+            data["tomorrow"] = True
         if event.other_timezone:
             # The time on the card has been converted into local time, so the
             # row says which offset it was actually booked in.

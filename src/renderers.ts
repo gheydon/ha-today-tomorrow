@@ -20,6 +20,58 @@ function elsewhere(item: Item): string | null {
   return typeof stated === 'string' && stated ? stated : null;
 }
 
+/**
+ * Whether this is an all-day calendar event.
+ *
+ * Read out of `data` rather than from `item.all_day`. That flag means "there
+ * is no time to draw here", and every provider without a clock sets it: bins,
+ * workday, templates, the date control, and the "+n more" counter a limit
+ * leaves behind. Styling on it would dress all of those as events. The
+ * calendar provider is the only one that reports `all_day` in `data`, so this
+ * marks events and nothing else.
+ */
+function isAllDay(item: Item): boolean {
+  return item.data?.all_day === true;
+}
+
+/**
+ * The day a carried-in event actually belongs to, named the card's way.
+ *
+ * Set by the calendar provider when `tomorrow_before` pulled an early start
+ * back onto the card's last day. The name is asked of the card rather than
+ * written here: the day after a card showing only today is "Tomorrow", and
+ * the day after a longer one is a weekday, and only the card knows which.
+ */
+function carriedFrom(item: Item, context: RenderContext): string | null {
+  if (item.data?.tomorrow !== true) {
+    return null;
+  }
+  const day = item.data?.first_day;
+  if (typeof day !== 'string' || !day) {
+    return null;
+  }
+  return context.dayLabel({
+    ...context.day,
+    date: day,
+    offset: context.day.offset + 1,
+    items: [],
+  });
+}
+
+/**
+ * The badges that say what kind of row this is.
+ *
+ * Before the label, where a calendar app puts them, and in the order the facts
+ * matter: which day it belongs to, then whether it has a time. A mark at the
+ * far right would be explaining the empty time slot from the other side of it.
+ */
+function badges(item: Item, context: RenderContext) {
+  const carried = carriedFrom(item, context);
+  return html`${carried ? html`<span class="badge next">${carried}</span>` : nothing}${isAllDay(item)
+    ? html`<span class="badge all-day">All day</span>`
+    : nothing}`;
+}
+
 /** Times for a timed item, nothing for an all-day one. */
 function when(item: Item, context: RenderContext) {
   if (item.all_day || !item.start) {
@@ -55,6 +107,7 @@ export function renderItem(item: Item, context: RenderContext) {
   return html`
     <div class="${classes}">
       ${icon(item)}
+      ${badges(item, context)}
       <span class="label">${item.label}</span>
       ${when(item, context)}
       ${item.detail ? html`<span class="detail">${item.detail}</span>` : nothing}

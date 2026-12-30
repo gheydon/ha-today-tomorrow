@@ -596,6 +596,10 @@ class TodayTomorrowCard extends LitElement {
     .section.banner .section-title ha-icon {
       color: #fff;
     }
+    .section.banner .item .badge {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.22);
+    }
     .section.banner .section-title {
       border-bottom-color: rgba(255, 255, 255, 0.35);
       justify-content: center;
@@ -635,6 +639,36 @@ class TodayTomorrowCard extends LitElement {
     .item.muted,
     .item.empty {
       color: var(--disabled-text-color);
+    }
+    /* type: calendar — an all-day event.
+
+       The row has nothing in its time slot, which on its own reads as a time
+       that went missing rather than an event that never had one. The badge
+       says which, and sits before the label so the row is read in the order
+       the fact matters: what kind of thing this is, then what it is.
+
+       Tinted from the accent rather than filled with it: a day can hold
+       several of these, and a row of solid chips would outshout the events
+       themselves. color-mix follows a flat fallback, so a browser without it
+       still gets a legible chip. */
+    .item .badge {
+      flex: 0 0 auto;
+      font-size: 0.75em;
+      line-height: 1.6;
+      padding: 0 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+      color: var(--primary-color);
+      background: var(--secondary-background-color);
+      background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+    }
+    /* Carried in from the day after the card by tomorrow_before. Said in the
+       quieter colour: it is borrowed rather than one of this day's own, and
+       the accent is already spoken for by the all-day chip beside it. */
+    .item .badge.next {
+      color: var(--secondary-text-color);
+      background: var(--secondary-background-color);
+      background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
     }
     /* An event its calendar stated in another timezone. The time drawn here is
        a converted one, which looks exactly like a local time and is the one

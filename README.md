@@ -348,6 +348,7 @@ all-day events and every calendar platform work without special cases.
 | `all_day` | `true` | Include all-day events |
 | `timed` | `true` | Include events with times |
 | `show_span` | `true` | Add "Day 2 of 4" to events that run for more than a day |
+| `tomorrow_before` | none | Also show the next day's events starting before this time |
 
 An event is shown on **every** day it touches, not only the day it starts, so a shift running
 past midnight appears on both. An event's end is exclusive: something finishing at midnight
@@ -356,6 +357,47 @@ belongs to the day before it.
 `limit` adds a `+N more` row rather than dropping the rest in silence, so a limit of 3 on a busy
 day draws four rows. A day that reads "Book club" when four things are on is worse than a day
 that is one row taller than you asked for.
+
+#### All-day events
+
+An all-day event is drawn with an **All day** badge where a timed event would show its time.
+Without it the row is only distinguishable by the empty space on the right, which reads as a
+time that went missing rather than an event that never had one.
+
+What counts as all-day is Home Assistant's own definition, not a guess: an event whose start is
+a plain date rather than a date and time. An event booked from midnight to midnight is a timed
+event by that reckoning, and is drawn as one.
+
+#### An early start tomorrow
+
+A card showing only today will not mention a 7am flight tomorrow until the morning it leaves.
+`tomorrow_before` pulls the next day's early events back onto the card:
+
+```yaml
+  - type: calendar
+    entity: calendar.family
+    tomorrow_before: "09:00"
+```
+
+```
+Calendar
+  Today     Physio – Zehra                4:00 pm
+            [Tomorrow] Flight JQ 504      7:20 am
+```
+
+They are added to the **card's last day only**, and they arrive after that day's own events
+rather than sorted in among them — a 7am flight sorted by time would sit above this afternoon's
+appointments. On a card already showing tomorrow, nothing is carried back onto today, because
+tomorrow is there in full: its last day gains the morning after's instead. So nothing is ever
+drawn twice.
+
+Only events with times are carried. An all-day event has no start for a cutoff to compare
+against, so it would qualify every single day the option was on.
+
+The badge is named by the card, so it says *Tomorrow* on a card showing one day and the weekday
+on a longer one. The time shown is the event's own, in the card's timezone — which is also the
+clock the cutoff is read on, since that is what decides which day an event is on in the first
+place.
 
 #### Events that run for more than a day
 

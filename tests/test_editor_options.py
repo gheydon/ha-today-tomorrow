@@ -18,7 +18,16 @@ from custom_components.today_tomorrow.resolver import _LOOK_KEYS
 
 # Selectors the card's editor knows how to render. A provider reaching for
 # something outside this gets a form field that silently does nothing.
-KNOWN_SELECTORS = {"entity", "boolean", "text", "number", "icon", "template", "select"}
+KNOWN_SELECTORS = {
+    "entity",
+    "boolean",
+    "text",
+    "number",
+    "icon",
+    "template",
+    "select",
+    "time",
+}
 
 
 def accepted(validator: Any) -> dict[str, Any]:
