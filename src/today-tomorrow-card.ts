@@ -27,9 +27,14 @@ registerBuiltIns(registry());
 interface HomeAssistant {
   locale: { language: string; time_format?: string; date_format?: string };
   config: { time_zone: string };
-  // Only to put a name to the calendar an event came from, so the dialog can
-  // say where it is from the way Home Assistant's own does.
-  states: Record<string, { attributes: Record<string, unknown> } | undefined>;
+  // For the calendar an event came from: its name, the icon its state asks
+  // for, and when it last changed, which is the block Home Assistant's own
+  // event dialog closes with.
+  states: Record<
+    string,
+    | { state?: string; last_changed?: string; attributes: Record<string, unknown> }
+    | undefined
+  >;
   connection: {
     subscribeMessage: <T>(
       callback: (message: T) => void,
@@ -336,16 +341,54 @@ class TodayTomorrowCard extends LitElement {
     }
     const from = this._longDate(first);
     const to = this._longDate(last);
+    // Word for word the rule Home Assistant's own event dialog follows: a
+    // date on its own for an all-day event, a date and a range of times when
+    // it starts and finishes the same day, and both dates in full when it
+    // does not. The two dialogs sit one click apart on the same screen, so a
+    // difference in wording here reads as a difference in the event.
     if (item.all_day) {
-      return first === last ? `${from}, all day` : `${from} – ${to}, all day`;
+      return first === last ? from : `${from} - ${to}`;
     }
     const started = item.start ? this._time(item.start) : '';
     const ended = item.end ? this._time(item.end) : '';
     if (first !== last) {
-      return `${from} at ${started} – ${to} at ${ended}`;
+      return `${from} at ${started} - ${to} at ${ended}`;
     }
     // An event ending at the minute it starts reads oddly as a range.
-    return ended && ended !== started ? `${from}, ${started} – ${ended}` : `${from}, ${started}`;
+    return ended && ended !== started ? `${from} ${started} - ${ended}` : `${from} ${started}`;
+  }
+
+  /**
+   * How long ago, in words.
+   *
+   * Home Assistant puts the calendar's last change under its name, drawn by
+   * `ha-relative-time`. That element is defined by the dialogs that import
+   * it rather than being there for the asking, so the phrase is built here;
+   * `Intl` says it in the same language the rest of the card is read in.
+   */
+  private _relative(iso: string): string | null {
+    const at = Date.parse(iso);
+    if (Number.isNaN(at)) {
+      return null;
+    }
+    const seconds = (at - Date.now()) / 1000;
+    const words = new Intl.RelativeTimeFormat(this.hass?.locale.language, { numeric: 'auto' });
+    const steps: [Intl.RelativeTimeFormatUnit, number][] = [
+      ['year', 31536000],
+      ['month', 2592000],
+      ['week', 604800],
+      ['day', 86400],
+      ['hour', 3600],
+      ['minute', 60],
+    ];
+    for (const [unit, size] of steps) {
+      if (Math.abs(seconds) >= size) {
+        // Truncated rather than rounded: four and a half hours ago is four
+        // hours ago, not five, which is how Home Assistant counts it too.
+        return words.format(Math.trunc(seconds / size), unit);
+      }
+    }
+    return words.format(Math.trunc(seconds), 'second');
   }
 
   private _context(section: Section, day: Day, layout: 'rows' | 'inline'): RenderContext {
@@ -573,19 +616,26 @@ class TodayTomorrowCard extends LitElement {
       this._detail = undefined;
     };
     const entity = typeof data.entity === 'string' ? data.entity : null;
-    const source = entity ? (this.hass?.states[entity]?.attributes.friendly_name ?? entity) : null;
+    const calendar = entity ? this.hass?.states[entity] : undefined;
+    const source = entity
+      ? typeof calendar?.attributes.friendly_name === 'string'
+        ? calendar.attributes.friendly_name
+        : entity
+      : null;
+    // The icon the calendar would be drawn with anywhere else in Home
+    // Assistant: its own if it has been given one, and otherwise the one its
+    // state asks for, which is a ticked calendar while an event is running.
+    const chosen = calendar?.attributes.icon;
+    const running = calendar?.state === 'on';
+    const sourceIcon =
+      typeof chosen === 'string' ? chosen : running ? 'mdi:calendar-check' : 'mdi:calendar-blank';
+    const changed =
+      typeof calendar?.last_changed === 'string' ? this._relative(calendar.last_changed) : null;
     const location = typeof data.location === 'string' ? data.location : null;
     const description = typeof data.description === 'string' ? data.description : null;
     const zone = typeof data.other_timezone === 'string' ? data.other_timezone : null;
     const count = typeof data.day_count === 'number' ? data.day_count : 1;
     const number = typeof data.day_number === 'number' ? data.day_number : 1;
-
-    const line = (icon: string, text: unknown) => html`
-      <div class="detail-line">
-        <ha-icon icon=${icon}></ha-icon>
-        <span>${text}</span>
-      </div>
-    `;
 
     // The header is drawn below rather than handed to the dialog. Which
     // property carries the title has moved between Home Assistant versions
@@ -595,23 +645,38 @@ class TodayTomorrowCard extends LitElement {
     // `withoutHeader`; each ignores the one it does not know.
     return html`
       <ha-dialog open hideActions .withoutHeader=${true} @closed=${close} @cancel=${close}>
-        <div class="detail">
-          <div class="detail-head">
-            <button class="detail-close" title="Close" @click=${close}>
+        <div class="event">
+          <div class="event-head">
+            <button class="event-close" title="Close" @click=${close}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
             <h2>${item.label}</h2>
           </div>
-          ${line('mdi:calendar-clock', this._whenInFull(item))}
-          ${count > 1
-            ? line('mdi:calendar-expand-horizontal', `Day ${number} of ${count}`)
-            : nothing}
-          ${zone ? line('mdi:earth', `Booked at UTC${zone}, shown in local time`) : nothing}
-          ${location ? line('mdi:map-marker', location) : nothing}
-          ${source ? line('mdi:calendar', source) : nothing}
-          ${description
-            ? html`<div class="detail-description">
-                <ha-markdown .content=${description} breaks></ha-markdown>
+          <div class="event-field">
+            <ha-icon icon="mdi:calendar-clock"></ha-icon>
+            <div class="event-value">
+              <div>${this._whenInFull(item)}</div>
+              ${count > 1 ? html`<div class="event-note">Day ${number} of ${count}</div>` : nothing}
+              ${zone
+                ? html`<div class="event-note">
+                    Booked at UTC${zone}, shown in local time
+                  </div>`
+                : nothing}
+              ${location ? html`<div>${location}</div>` : nothing}
+              ${description
+                ? html`<div class="event-description">
+                    <ha-markdown .content=${description} breaks></ha-markdown>
+                  </div>`
+                : nothing}
+            </div>
+          </div>
+          ${source
+            ? html`<div class="event-field event-source">
+                <ha-icon class=${running ? 'running' : nothing} icon=${sourceIcon}></ha-icon>
+                <div class="event-value">
+                  <div>${source}</div>
+                  ${changed ? html`<div class="event-note">${changed}</div>` : nothing}
+                </div>
               </div>`
             : nothing}
         </div>
@@ -766,18 +831,18 @@ class TodayTomorrowCard extends LitElement {
       outline-offset: 0;
     }
 
-    .detail {
+    .event {
       display: flex;
       flex-direction: column;
       gap: 12px;
       min-width: min(380px, 70vw);
     }
-    .detail-head {
+    .event-head {
       display: flex;
       align-items: flex-start;
       gap: 8px;
     }
-    .detail-head h2 {
+    .event-head h2 {
       margin: 0;
       padding-top: 2px;
       font-size: 1.35em;
@@ -785,7 +850,7 @@ class TodayTomorrowCard extends LitElement {
       line-height: 1.3;
       color: var(--primary-text-color);
     }
-    .detail-close {
+    .event-close {
       flex: 0 0 auto;
       background: none;
       border: 0;
@@ -795,33 +860,46 @@ class TodayTomorrowCard extends LitElement {
       border-radius: 50%;
       line-height: 0;
     }
-    .detail-close:hover {
+    .event-close:hover {
       background: var(--secondary-background-color);
       background: color-mix(in srgb, var(--primary-text-color) 10%, transparent);
     }
-    .detail-line {
+    /* An icon in a column of its own with everything it introduces stacked
+       beside it, rather than a row per fact. Where the event is and what it
+       says about itself belong to the time, and Home Assistant's own dialog
+       keeps them under the one clock for that reason. */
+    .event-field {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
+      gap: 16px;
       color: var(--primary-text-color);
     }
-    .detail-line ha-icon {
-      --mdc-icon-size: 20px;
+    /* Full size and held well clear of the words, the way the icons in Home
+       Assistant's own dialogs are: smaller and closer makes this look like a
+       list of settings rather than one thing being described. */
+    .event-field ha-icon {
+      --mdc-icon-size: 24px;
       flex: 0 0 auto;
-      padding-top: 1px;
       color: var(--secondary-text-color);
+    }
+    .event-source {
+      margin-top: 12px;
+    }
+    .event-source ha-icon.running {
+      color: var(--state-calendar-on-color, var(--state-active-color));
     }
     /* The one place on the card where a long line wraps rather than being
        cut: a dialog opened to read the description has the room for it. */
-    .detail-line span {
+    .event-value {
       min-width: 0;
       overflow-wrap: anywhere;
     }
-    .detail-description {
+    .event-note {
       color: var(--secondary-text-color);
-      border-top: 1px solid var(--divider-color);
-      padding-top: 8px;
-      overflow-wrap: anywhere;
+    }
+    .event-description {
+      margin-top: 12px;
+      color: var(--secondary-text-color);
     }
 
     .item.muted,

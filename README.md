@@ -459,8 +459,13 @@ yourself:
 #### Opening an event
 
 Clicking a calendar row opens a dialog with the event in full: its whole span with the dates
-written out, which day of how many this is, where it is, which calendar it came from, and its
-description. Keyboard works too — the row takes focus, and Enter or Space opens it.
+written out, where it is, its description, and the calendar it came from with the time that
+calendar last changed. Keyboard works too — the row takes focus, and Enter or Space opens it.
+
+It is laid out, worded and dated the way Home Assistant's own event dialog is, down to which
+facts share an icon, because the two sit one click apart on the same screen and a difference
+in either would read as a difference in the event. A span running over more than one day also
+says which day of how many this is, which the built-in dialog has no notion of.
 
 This is the card's own dialog rather than the one the calendar panel opens. That one is loaded
 on demand by the panel and is simply not defined on an ordinary dashboard.
