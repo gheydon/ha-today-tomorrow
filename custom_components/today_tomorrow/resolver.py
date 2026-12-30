@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, Final
 
@@ -189,8 +190,20 @@ async def _async_section(
             config.get(CONF_DAYS),
         )
 
+    # The card's window, marked with the days this section will keep. `days`
+    # is applied further down, after the provider has already run, so without
+    # this a provider that reaches past the end of what it draws — and
+    # `tomorrow_before` is exactly that — aims at the card's last day instead
+    # of the section's, and lands on a day about to be thrown away.
+    kept = _kept_offsets(len(window.dates), config.get(CONF_DAYS))
+    asked = (
+        window
+        if len(kept) == len(window.dates)
+        else replace(window, shown=tuple(window.dates[offset] for offset in kept))
+    )
+
     try:
-        found = await provider.async_resolve(options, window)
+        found = await provider.async_resolve(options, asked)
         # The card's own templates run over whatever came back, so a provider
         # never has to offer wording options of its own.
         found = restyle.apply(hass, config, found, window)
@@ -340,17 +353,28 @@ def tracked_entities(
     return entities
 
 
-def _selected(days: list[Day], wanted: int | list[int] | None) -> list[Day]:
-    """Return the days a section asked for, keeping their own offsets.
+def _kept_offsets(count: int, wanted: int | list[int] | None) -> tuple[int, ...]:
+    """Return which of a window's day offsets a section keeps, in order.
 
     A count means the first so many; a list means exactly those offsets. An
     offset the card never fetched is simply absent rather than an error: the
     card owns how far ahead it looks, and a section asking for day five of a
     two day card is over-specified rather than broken.
+
+    The one place the rule is written. The provider is told which days it is
+    drawing before it runs, and the days are cut down to those after it has,
+    and the two answering differently is how an event lands on a day nobody
+    ends up seeing.
     """
     if wanted is None:
-        return days
+        return tuple(range(count))
     if isinstance(wanted, int):
-        return days[:wanted]
+        return tuple(range(max(0, min(wanted, count))))
     keep = set(wanted)
+    return tuple(offset for offset in range(count) if offset in keep)
+
+
+def _selected(days: list[Day], wanted: int | list[int] | None) -> list[Day]:
+    """Return the days a section asked for, keeping their own offsets."""
+    keep = set(_kept_offsets(len(days), wanted))
     return [day for day in days if day.offset in keep]

@@ -16,7 +16,9 @@ from homeassistant.core import ServiceCall, SupportsResponse
 from homeassistant.util import dt as dt_util
 
 from custom_components.today_tomorrow.models import Window
+from custom_components.today_tomorrow.provider import ProviderRegistry
 from custom_components.today_tomorrow.providers.calendar import CalendarProvider
+from custom_components.today_tomorrow.resolver import async_resolve
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 TODAY = date(2026, 12, 4)
@@ -184,3 +186,68 @@ async def test_turning_timed_events_off_turns_the_carrying_off_too(hass) -> None
         window(),
     )
     assert found == {}
+
+
+async def test_a_section_shorter_than_the_card_carries_onto_its_own_last_day(hass) -> None:
+    """The day after the *section*, not the day after the card.
+
+    A card showing today and tomorrow for the bins, with a calendar section
+    set to today only, is an ordinary arrangement. A section's `days` is
+    applied after it has resolved, so aiming at the card's last day carried
+    onto a row that was then cut, and left the morning it was meant to rescue
+    on a day nobody sees.
+    """
+    registry = ProviderRegistry()
+    provider, _ = listing(
+        hass,
+        [
+            timed("Appointment with the doctor", TOMORROW, "09:00", "09:10"),
+            timed("Physio", TODAY, "16:00", "16:30"),
+        ],
+    )
+    registry.register(provider)
+
+    sections = await async_resolve(
+        hass,
+        registry,
+        [
+            {
+                "type": "calendar",
+                "entity": "calendar.family",
+                "days": 1,
+                "tomorrow_before": time(11, 0),
+            }
+        ],
+        window(TODAY, TOMORROW),
+    )
+
+    (section,) = sections
+    (day,) = section.days
+    assert day.day == TODAY
+    assert [item.label for item in day.items] == ["Physio", "Appointment with the doctor"]
+    assert day.items[1].data["tomorrow"] is True
+
+
+async def test_a_section_the_full_length_of_the_card_is_unchanged(hass) -> None:
+    """The ordinary case still looks one day past the end of the card."""
+    registry = ProviderRegistry()
+    provider, _ = listing(hass, [timed("Appointment with the doctor", TOMORROW, "09:00", "09:10")])
+    registry.register(provider)
+
+    sections = await async_resolve(
+        hass,
+        registry,
+        [{"type": "calendar", "entity": "calendar.family", "tomorrow_before": time(11, 0)}],
+        window(TODAY, TOMORROW),
+    )
+
+    (section,) = sections
+    # Tomorrow's own day, drawn in its own right, so nothing is carried back.
+    assert [item.label for item in section.days[0].items] == []
+    assert [item.label for item in section.days[1].items] == ["Appointment with the doctor"]
+    assert "tomorrow" not in section.days[1].items[0].data
+
+
+def test_a_window_shows_every_day_it_fetched_by_default() -> None:
+    """`shown` is what a section kept; unset means it kept all of them."""
+    assert window(TODAY, TOMORROW).displayed == (TODAY, TOMORROW)

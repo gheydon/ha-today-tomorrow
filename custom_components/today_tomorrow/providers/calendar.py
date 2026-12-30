@@ -313,13 +313,20 @@ class CalendarProvider(Provider):
     async def async_resolve(self, config: Mapping[str, Any], window: Window) -> Found:
         """Return each day's events, and the next morning's if asked for."""
         cutoff: time | None = config.get(CONF_TOMORROW_BEFORE)
-        # The day after the card. Fetched only so its early events can be
-        # carried back onto the last day, and never drawn in its own right.
-        ahead = window.dates[-1] + timedelta(days=1) if cutoff is not None else None
+        # The day after the last one this section draws, which is not always
+        # the last one the card fetched: a section can be set to show fewer
+        # days than the card around it, and the days it drops are cut after
+        # this runs. Aiming at the card's last day instead would carry onto a
+        # row nobody sees, and leave the morning it was meant to rescue on a
+        # day that is about to be thrown away.
+        shown = window.displayed
+        ahead = shown[-1] + timedelta(days=1) if cutoff is not None and shown else None
         events = await async_fetch_events(
             self.hass,
             config[CONF_ENTITY],
-            _looking_ahead(window) if ahead is not None else window,
+            # Stretching it is only needed when the section runs to the end of
+            # the card. A shorter section is looking at a day already fetched.
+            window if ahead is None or ahead in window.dates else _looking_ahead(window),
         )
 
         found: dict[date, list[Item]] = {}
@@ -344,7 +351,7 @@ class CalendarProvider(Provider):
         # a different day, and sorting them by time would put a 7am flight
         # above this afternoon's appointments.
         if carried:
-            found.setdefault(window.dates[-1], []).extend(carried)
+            found.setdefault(shown[-1], []).extend(carried)
 
         if (limit := config.get(CONF_LIMIT)) is not None:
             return {day: capped(items, limit) for day, items in found.items()}
@@ -376,9 +383,19 @@ class CalendarProvider(Provider):
             "first_day": event.first.isoformat(),
             "last_day": event.last.isoformat(),
             "multi_day": total > 1,
+            # Which calendar it came from, so a dialog can name its source the
+            # way Home Assistant's own event dialog does. The section title
+            # will not do: one section can hold several calendars, and a card
+            # is free to title it something else entirely.
+            "entity": config[CONF_ENTITY],
         }
         if event.description:
             data["description"] = event.description
+        if event.location:
+            # Separately from `detail` as well as in it. There the place is
+            # joined to the span with a dot, and splitting that string back
+            # apart to give the place a line of its own would be guesswork.
+            data["location"] = event.location
         if carried:
             # Which day this belongs to, because the time alone would not say.
             # A row reading 7:20 am on today's card is an hour already gone.

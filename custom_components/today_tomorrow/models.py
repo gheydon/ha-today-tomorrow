@@ -147,6 +147,21 @@ class Window:
     # day, and without it the first day of the window is the only answer
     # anything downstream could give.
     anchor: int = 0
+    # The days this section will actually draw, when that is fewer than the
+    # card fetched. A section's own `days` is applied after it has resolved,
+    # so without this a provider cannot tell a day it is filling in from one
+    # that is about to be thrown away. None means all of them.
+    #
+    # Kept apart from `dates` rather than replacing it. The offsets in the
+    # payload and the "is this today" arithmetic are both counted from the
+    # card's first day, and a window narrowed to what one section shows would
+    # renumber them and call tomorrow today.
+    shown: tuple[date, ...] | None = None
+
+    @property
+    def displayed(self) -> tuple[date, ...]:
+        """Return the days that will be drawn, which may be fewer than fetched."""
+        return self.shown if self.shown is not None else self.dates
 
     def distance(self, day: date) -> int:
         """Return how far a day is from today, in days."""

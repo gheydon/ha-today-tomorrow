@@ -35,6 +35,29 @@ function isAllDay(item: Item): boolean {
 }
 
 /**
+ * Whether this row came from the calendar provider.
+ *
+ * The same asymmetry the badge rests on, read one step wider: `data.all_day`
+ * is reported by that provider and no other, so its presence — true or false
+ * — marks an event, where its being true marks an all-day one. The waste and
+ * workday providers share the fetching but build their own rows, and those
+ * carry no summary, place or description for a dialog to put on screen.
+ */
+function isEvent(item: Item): boolean {
+  return typeof item.data?.all_day === 'boolean';
+}
+
+/** How many days the event runs, and which of them this row is. */
+function span(item: Item): { number: number; count: number } {
+  const count = item.data?.day_count;
+  const number = item.data?.day_number;
+  return {
+    count: typeof count === 'number' ? count : 1,
+    number: typeof number === 'number' ? number : 1,
+  };
+}
+
+/**
  * The day a carried-in event actually belongs to, named the card's way.
  *
  * Set by the calendar provider when `tomorrow_before` pulled an early start
@@ -72,14 +95,29 @@ function badges(item: Item, context: RenderContext) {
     : nothing}`;
 }
 
-/** Times for a timed item, nothing for an all-day one. */
+/**
+ * Times for a timed item, nothing for an all-day one.
+ *
+ * A multi-day event says its start on the first day and nothing on the days
+ * after it, which is how Home Assistant's own calendar draws the bar. Both
+ * times on every day would be a fiction: the clock is all that is kept here
+ * and the date is dropped, so a stay running to the seventeenth reads as
+ * finishing this evening, and reads the same way again tomorrow. Where it
+ * really runs between is in the dialog, which has the room to say so.
+ */
 function when(item: Item, context: RenderContext) {
   if (item.all_day || !item.start) {
     return nothing;
   }
+  const { number, count } = span(item);
+  if (count > 1 && number > 1) {
+    return nothing;
+  }
   const start = context.formatTime(item.start);
-  // An item ending at the same minute it starts reads oddly as a range.
-  const end = item.end ? context.formatTime(item.end) : null;
+  // Across days there is no range to draw: the end falls on another date,
+  // and the clock by itself would not say which. An item ending at the same
+  // minute it starts reads oddly as a range too.
+  const end = count > 1 || !item.end ? null : context.formatTime(item.end);
   const times = end && end !== start ? `${start} – ${end}` : start;
   const zone = elsewhere(item);
   // Titled rather than written out: the row is usually narrow, and the offset
@@ -97,20 +135,50 @@ function icon(item: Item) {
 
 /** The fallback, and what most providers want. */
 export function renderItem(item: Item, context: RenderContext) {
+  const event = isEvent(item);
   const classes = [
     'item',
     item.state === 'off' || item.placeholder ? 'muted' : '',
     elsewhere(item) ? 'elsewhere' : '',
+    event ? 'clickable' : '',
   ]
     .filter(Boolean)
     .join(' ');
+  // The gaps between these are load-bearing: they are what separates a time
+  // from the detail beside it, and closing them up runs the two together.
+  const body = html`
+    ${icon(item)}
+    ${badges(item, context)}
+    <span class="label">${item.label}</span>
+    ${when(item, context)}
+    ${item.detail ? html`<span class="detail">${item.detail}</span>` : nothing}
+  `;
+
+  if (!event) {
+    return html`<div class="${classes}">${body}</div>`;
+  }
+
+  // A div given the part rather than a button element: a row is a line of
+  // several pieces, and a button brings styling of its own to argue with on
+  // every theme the card has to live under. What a button would have come
+  // with for the keyboard is written out instead.
+  const open = () => context.openDetail(item);
   return html`
-    <div class="${classes}">
-      ${icon(item)}
-      ${badges(item, context)}
-      <span class="label">${item.label}</span>
-      ${when(item, context)}
-      ${item.detail ? html`<span class="detail">${item.detail}</span>` : nothing}
+    <div
+      class="${classes}"
+      role="button"
+      tabindex="0"
+      @click=${open}
+      @keydown=${(pressed: KeyboardEvent) => {
+        if (pressed.key === 'Enter' || pressed.key === ' ') {
+          // Space scrolls the page otherwise, which on a card near the fold
+          // moves the row out from under whoever just chose it.
+          pressed.preventDefault();
+          open();
+        }
+      }}
+    >
+      ${body}
     </div>
   `;
 }

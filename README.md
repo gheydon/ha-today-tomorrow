@@ -385,11 +385,16 @@ Calendar
             [Tomorrow] Flight JQ 504      7:20 am
 ```
 
-They are added to the **card's last day only**, and they arrive after that day's own events
-rather than sorted in among them — a 7am flight sorted by time would sit above this afternoon's
-appointments. On a card already showing tomorrow, nothing is carried back onto today, because
-tomorrow is there in full: its last day gains the morning after's instead. So nothing is ever
-drawn twice.
+They are added to the **last day the section itself draws**, and they arrive after that day's
+own events rather than sorted in among them — a 7am flight sorted by time would sit above this
+afternoon's appointments. On a section already showing tomorrow, nothing is carried back onto
+today, because tomorrow is there in full: its last day gains the morning after's instead. So
+nothing is ever drawn twice.
+
+The section's last day, not the card's, and the difference matters whenever a section shows
+fewer days than the card around it — a card holding today and tomorrow for the bins, with a
+calendar section set to `days: 1`. There the cutoff looks at tomorrow and carries onto today,
+which is the only day that section has to put it on.
 
 Only events with times are carried. An all-day event has no start for a cutoff to compare
 against, so it would qualify every single day the option was on.
@@ -418,6 +423,13 @@ The count is of the **whole** event, not the part on the card: a trip that start
 on its fifth day today, not its first. A one-day event is never labelled "Day 1 of 1", and a
 location is kept alongside rather than replaced.
 
+A multi-day event shows its **start time on the first day and no time after it**, which is how
+Home Assistant's own calendar draws the bar. A row has space for a clock and nothing else, so
+printing both times on every day of the span says something untrue: a stay running from the
+29th at 8am to the 17th at 6pm would read "8:00 am – 6:00 pm" on the 30th, and read it again on
+the 31st, as though it began and ended inside each of those days. Where it really runs between
+is in the dialog, which has the room to say so.
+
 Every event carries its span in `data`, whether or not `show_span` is on, so you can word it
 yourself:
 
@@ -429,6 +441,8 @@ yourself:
 | `multi_day` | Whether `day_count` is more than one |
 | `all_day` | Whether it is an all-day event |
 | `other_timezone` | The offset the calendar stated, when it was not the local one. Absent otherwise |
+| `location` | Where the event is. Absent when it has nowhere attached |
+| `entity` | The calendar entity it came from, so a section holding several can say which |
 
 ```yaml
   - type: calendar
@@ -441,6 +455,18 @@ yourself:
 ```
 
 > Camping (until Mon 7 Dec)
+
+#### Opening an event
+
+Clicking a calendar row opens a dialog with the event in full: its whole span with the dates
+written out, which day of how many this is, where it is, which calendar it came from, and its
+description. Keyboard works too — the row takes focus, and Enter or Space opens it.
+
+This is the card's own dialog rather than the one the calendar panel opens. That one is loaded
+on demand by the panel and is simply not defined on an ordinary dashboard.
+
+Rows from the other providers are not clickable. The waste and workday providers share the
+calendar's fetching but build their own rows, and a bin has no description or place to show.
 
 #### Events booked in another timezone
 
@@ -850,6 +876,10 @@ the rule in [How days are named](#how-days-are-named).
 It also carries `anchor`, how far the card is from today in days, and `shift(by)`, which moves it
 and resubscribes. That is how the built-in `date` control works, and there is nothing privileged
 about it: `shift(-context.anchor)` goes back to today, and the card clamps whatever it is given.
+
+`openDetail(item)` opens the card's event dialog on an item. Your rows can use the same dialog
+the built-in ones do rather than each growing a popup of its own; it draws whatever of the
+calendar keys the item carries, and leaves out the lines it has nothing for.
 
 `layout` is the one in force — `rows` or `inline` — with the card's default and a banner's own
 preference already applied, which `section.layout` has not. Check it if your renderer should draw

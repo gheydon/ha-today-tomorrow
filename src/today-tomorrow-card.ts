@@ -10,7 +10,7 @@ import { LitElement, css, html, nothing, type PropertyValues, type TemplateResul
 import { onRegister, registry } from './registry';
 import './today-tomorrow-editor';
 import { registerBuiltIns, renderItem } from './renderers';
-import type { CardConfig, Day, Payload, RenderContext, Section } from './types';
+import type { CardConfig, Day, Item, Payload, RenderContext, Section } from './types';
 
 const CARD_TYPE = 'today-tomorrow-card';
 
@@ -27,6 +27,9 @@ registerBuiltIns(registry());
 interface HomeAssistant {
   locale: { language: string; time_format?: string; date_format?: string };
   config: { time_zone: string };
+  // Only to put a name to the calendar an event came from, so the dialog can
+  // say where it is from the way Home Assistant's own does.
+  states: Record<string, { attributes: Record<string, unknown> } | undefined>;
   connection: {
     subscribeMessage: <T>(
       callback: (message: T) => void,
@@ -41,6 +44,7 @@ class TodayTomorrowCard extends LitElement {
     _payload: { state: true },
     _error: { state: true },
     _anchor: { state: true },
+    _detail: { state: true },
   };
 
   hass?: HomeAssistant;
@@ -58,6 +62,8 @@ class TodayTomorrowCard extends LitElement {
   private _anchor = 0;
   private _payload?: Payload;
   private _error?: string;
+  /** The event whose dialog is open, if one is. */
+  private _detail?: Item;
   private _unsubscribe?: () => Promise<void>;
   private _subscribedTo?: string;
   private _unwatchRegistry?: () => void;
@@ -261,10 +267,10 @@ class TodayTomorrowCard extends LitElement {
    * that order, rather than borrowing a locale that happens to arrange them
    * the right way and taking its month names along with it.
    */
-  private _shortDate(day: Date, withYear: boolean): string {
+  private _shortDate(day: Date, withYear: boolean, month: 'short' | 'long' = 'short'): string {
     const format = new Intl.DateTimeFormat(this.hass?.locale.language, {
       day: 'numeric',
-      month: 'short',
+      month,
       year: withYear ? 'numeric' : undefined,
       timeZone: this.hass?.config.time_zone,
     });
@@ -290,13 +296,59 @@ class TodayTomorrowCard extends LitElement {
     return [part.day, part.month, year].filter(Boolean).join(' ');
   }
 
+  /**
+   * A time of day, on the person's clock.
+   *
+   * The backend sends Home Assistant's own dates and times. Formatting them
+   * in the instance's timezone keeps a phone in another country reading the
+   * same card as the tablet on the wall.
+   */
+  private _time(iso: string): string {
+    return new Intl.DateTimeFormat(this.hass?.locale.language, {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12:
+        this.hass?.locale.time_format === 'language'
+          ? undefined
+          : this.hass?.locale.time_format === '12',
+      timeZone: this.hass?.config.time_zone,
+    }).format(new Date(iso));
+  }
+
+  /** A date with its month written out, for where there is room for it. */
+  private _longDate(iso: string): string {
+    return this._shortDate(new Date(`${iso}T12:00:00`), true, 'long');
+  }
+
+  /**
+   * An event's span, dates and all.
+   *
+   * A row has space for a clock and nothing else, which is what let a stay
+   * running to the seventeenth read as finishing this evening. Here there is
+   * room to say which days it runs between, so it does.
+   */
+  private _whenInFull(item: Item): string {
+    const data = item.data ?? {};
+    const first = typeof data.first_day === 'string' ? data.first_day : null;
+    const last = typeof data.last_day === 'string' ? data.last_day : null;
+    if (!first || !last) {
+      return '';
+    }
+    const from = this._longDate(first);
+    const to = this._longDate(last);
+    if (item.all_day) {
+      return first === last ? `${from}, all day` : `${from} – ${to}, all day`;
+    }
+    const started = item.start ? this._time(item.start) : '';
+    const ended = item.end ? this._time(item.end) : '';
+    if (first !== last) {
+      return `${from} at ${started} – ${to} at ${ended}`;
+    }
+    // An event ending at the minute it starts reads oddly as a range.
+    return ended && ended !== started ? `${from}, ${started} – ${ended}` : `${from}, ${started}`;
+  }
+
   private _context(section: Section, day: Day, layout: 'rows' | 'inline'): RenderContext {
-    const language = this.hass?.locale.language;
-    const timeZone = this.hass?.config.time_zone;
-    // The backend sends Home Assistant's own dates and times. Formatting them
-    // in the instance's timezone keeps a phone in another country reading the
-    // same card as the tablet on the wall.
-    const hour12 = this.hass?.locale.time_format === '12';
     return {
       section,
       // The day itself, not `section.days[offset]`: a section can be showing
@@ -311,13 +363,10 @@ class TodayTomorrowCard extends LitElement {
       layout,
       dayLabel: (which) => this._dayLabel(which.date, this._distance(which)),
       shift: (by) => this._shift(by),
-      formatTime: (iso) =>
-        new Intl.DateTimeFormat(language, {
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: this.hass?.locale.time_format === 'language' ? undefined : hour12,
-          timeZone,
-        }).format(new Date(iso)),
+      openDetail: (item) => {
+        this._detail = item;
+      },
+      formatTime: (iso) => this._time(iso),
       // The same arrangement the day names use, so a plugin writing a date
       // and the column beside it do not disagree about which comes first.
       formatDate: (iso) => this._shortDate(new Date(`${iso}T12:00:00`), false),
@@ -504,6 +553,69 @@ class TodayTomorrowCard extends LitElement {
           ${this._payload.sections.map((section) => this._renderSection(section))}
         </div>
       </ha-card>
+      ${this._detail ? this._renderDetail(this._detail) : nothing}
+    `;
+  }
+
+  /**
+   * The event dialog, modelled on the one Home Assistant's own calendar opens.
+   *
+   * Drawn here rather than borrowed. `dialog-calendar-event-detail` is loaded
+   * on demand by the calendar panel and is simply not defined on an ordinary
+   * dashboard, and the import that would define it names an internal chunk a
+   * custom card cannot ask for. `ha-dialog` is always there, so the card
+   * brings its own — which also lets it say the things the built-in one has
+   * no notion of, like which day of a span this is.
+   */
+  private _renderDetail(item: Item): TemplateResult {
+    const data = item.data ?? {};
+    const close = () => {
+      this._detail = undefined;
+    };
+    const entity = typeof data.entity === 'string' ? data.entity : null;
+    const source = entity ? (this.hass?.states[entity]?.attributes.friendly_name ?? entity) : null;
+    const location = typeof data.location === 'string' ? data.location : null;
+    const description = typeof data.description === 'string' ? data.description : null;
+    const zone = typeof data.other_timezone === 'string' ? data.other_timezone : null;
+    const count = typeof data.day_count === 'number' ? data.day_count : 1;
+    const number = typeof data.day_number === 'number' ? data.day_number : 1;
+
+    const line = (icon: string, text: unknown) => html`
+      <div class="detail-line">
+        <ha-icon icon=${icon}></ha-icon>
+        <span>${text}</span>
+      </div>
+    `;
+
+    // The header is drawn below rather than handed to the dialog. Which
+    // property carries the title has moved between Home Assistant versions
+    // and a card in the wild meets several of them, so the dialog's own
+    // header is suppressed and there is never a second close button beside
+    // the card's. `hideActions` is for the older generation, which has no
+    // `withoutHeader`; each ignores the one it does not know.
+    return html`
+      <ha-dialog open hideActions .withoutHeader=${true} @closed=${close} @cancel=${close}>
+        <div class="detail">
+          <div class="detail-head">
+            <button class="detail-close" title="Close" @click=${close}>
+              <ha-icon icon="mdi:close"></ha-icon>
+            </button>
+            <h2>${item.label}</h2>
+          </div>
+          ${line('mdi:calendar-clock', this._whenInFull(item))}
+          ${count > 1
+            ? line('mdi:calendar-expand-horizontal', `Day ${number} of ${count}`)
+            : nothing}
+          ${zone ? line('mdi:earth', `Booked at UTC${zone}, shown in local time`) : nothing}
+          ${location ? line('mdi:map-marker', location) : nothing}
+          ${source ? line('mdi:calendar', source) : nothing}
+          ${description
+            ? html`<div class="detail-description">
+                <ha-markdown .content=${description} breaks></ha-markdown>
+              </div>`
+            : nothing}
+        </div>
+      </ha-dialog>
     `;
   }
 
@@ -636,6 +748,82 @@ class TodayTomorrowCard extends LitElement {
       font-size: 0.9em;
       white-space: nowrap;
     }
+    /* An event opens a dialog; nothing else on the card does. Said with the
+       pointer and a hover rather than anything drawn, so a day of events does
+       not turn into a column of buttons. */
+    .item.clickable {
+      cursor: pointer;
+      border-radius: 6px;
+      margin: 0 -4px;
+      padding: 0 4px;
+    }
+    .item.clickable:hover {
+      background: var(--secondary-background-color);
+      background: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+    }
+    .item.clickable:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 0;
+    }
+
+    .detail {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: min(380px, 70vw);
+    }
+    .detail-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .detail-head h2 {
+      margin: 0;
+      padding-top: 2px;
+      font-size: 1.35em;
+      font-weight: 400;
+      line-height: 1.3;
+      color: var(--primary-text-color);
+    }
+    .detail-close {
+      flex: 0 0 auto;
+      background: none;
+      border: 0;
+      padding: 4px;
+      cursor: pointer;
+      color: var(--primary-text-color);
+      border-radius: 50%;
+      line-height: 0;
+    }
+    .detail-close:hover {
+      background: var(--secondary-background-color);
+      background: color-mix(in srgb, var(--primary-text-color) 10%, transparent);
+    }
+    .detail-line {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      color: var(--primary-text-color);
+    }
+    .detail-line ha-icon {
+      --mdc-icon-size: 20px;
+      flex: 0 0 auto;
+      padding-top: 1px;
+      color: var(--secondary-text-color);
+    }
+    /* The one place on the card where a long line wraps rather than being
+       cut: a dialog opened to read the description has the room for it. */
+    .detail-line span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .detail-description {
+      color: var(--secondary-text-color);
+      border-top: 1px solid var(--divider-color);
+      padding-top: 8px;
+      overflow-wrap: anywhere;
+    }
+
     .item.muted,
     .item.empty {
       color: var(--disabled-text-color);

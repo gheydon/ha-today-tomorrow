@@ -175,6 +175,14 @@ export interface RenderContext {
    * offer a step without knowing how far the card is willing to go.
    */
   shift: (by: number) => void;
+  /**
+   * Open the detail dialog on an item.
+   *
+   * Handed over rather than left to the renderer so a plugin's own rows can
+   * open the dialog the built-in ones do, instead of each growing a popup of
+   * its own that looks almost but not quite like the card's.
+   */
+  openDetail: (item: Item) => void;
 }
 
 export interface ItemRenderer {
